@@ -23,7 +23,7 @@ class GitHubClient:
         self.session.headers.update({
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2026-03-10",
-            "User-Agent": "cicd-agent",
+            "User-Agent": "ci-agent",
         })
         if token:
             self.session.headers["Authorization"] = f"Bearer {token}"
