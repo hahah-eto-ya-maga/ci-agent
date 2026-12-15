@@ -11,6 +11,7 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./db/001_tasks.sql:/docker-entrypoint-initdb.d/001_tasks.sql:ro
+      - ./db/002_branch_queue.sql:/docker-entrypoint-initdb.d/002_branch_queue.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 5s

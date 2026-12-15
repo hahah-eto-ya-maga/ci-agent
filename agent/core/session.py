@@ -21,8 +21,10 @@ class AgentSession:
     def __init__(
         self, client: OpenAI, model: str, workdir: Path,
         logger: logging.Logger | None = None,
+        check_active: Callable[[], None] | None = None,
     ):
         self.client = client
+        self.check_active = check_active
         self.model = model
         self.workdir = workdir.resolve()
         self.messages: list[dict] = []
@@ -76,6 +78,8 @@ class AgentSession:
             ),
         }] + self.messages
         while True:
+            if self.check_active:
+                self.check_active()
             response = self.client.chat.completions.create(
                 model=self.model,
                 messages=api_messages,
@@ -106,6 +110,8 @@ class AgentSession:
                 return assistant_message.content or ""
                 
             for tool_call in tool_calls:
+                if self.check_active:
+                    self.check_active()
                 tool_name = tool_call.function.name
                 args = None
                 try:

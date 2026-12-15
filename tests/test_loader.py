@@ -115,10 +115,8 @@ class RepositoryLoaderTests(unittest.TestCase):
         from worker import worker_loop
 
         db = Mock()
-        db.claim_next_task.side_effect = [
-            {"id": 42, "repository": "owner/repo", "commit_sha": self.first},
-            KeyboardInterrupt,
-        ]
+        task = {"id": 42, "repository": "owner/repo", "commit_sha": self.first}
+        db.claim_next_task.side_effect = [task, KeyboardInterrupt]
         loader = Mock()
         loader.logs_path.return_value = self.root / "repos/owner/repo/logs/task-42"
         loader.prepare.side_effect = RepositoryLoadError("Download failed")
@@ -126,6 +124,7 @@ class RepositoryLoaderTests(unittest.TestCase):
             with self.assertRaises(KeyboardInterrupt):
                 worker_loop(db, Mock(), "test", loader)
         session.assert_not_called()
+        db.finish_task.assert_called_once_with(task, "failed", error="RepositoryLoadError")
         paths = list((self.root / "repos/owner/repo/logs/task-42").glob("*.log"))
         self.assertEqual(len(paths), 1)
         self.assertIn("Download failed", paths[0].read_text(encoding="utf-8"))

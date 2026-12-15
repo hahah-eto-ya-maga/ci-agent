@@ -25,6 +25,12 @@ def response(status, content=b"", headers=None):
 
 
 class GitHubClientTests(unittest.TestCase):
+    def test_branch_head_escapes_slash(self):
+        body = json.dumps({"commit": {"sha": "a" * 40}}).encode()
+        with patch.object(self.client.session, "request", return_value=response(200, body)) as api:
+            self.assertEqual(self.client.branch_head("owner/repo", "fix/CI"), "a" * 40)
+        self.assertTrue(api.call_args.args[1].endswith("/branches/fix%2FCI"))
+
     def setUp(self):
         self.client = GitHubClient(token="test-secret")
         self.addCleanup(self.client.close)

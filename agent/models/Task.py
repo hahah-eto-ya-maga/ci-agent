@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Literal, TypedDict
 
-TaskStatus = Literal["queued", "running", "succeeded", "failed"]
+TaskStatus = Literal["queued", "running", "completed", "succeeded", "failed", "superseded"]
 
 
 class Task(TypedDict):

@@ -5,7 +5,7 @@ import re
 import subprocess
 import zipfile
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 import requests
 
@@ -53,6 +53,14 @@ class GitHubClient:
         path = f"{self._repository_path(repository)}/actions/runs/{run_id}"
         with self._request("GET", path) as response:
             return response.json()
+
+    def branch_head(self, repository: str, branch: str) -> str:
+        path = f"{self._repository_path(repository)}/branches/{quote(branch, safe='')}"
+        with self._request("GET", path) as response:
+            sha = response.json()["commit"]["sha"]
+        if not isinstance(sha, str) or not re.fullmatch(r"[a-fA-F0-9]{40}", sha):
+            raise GitHubError("GitHub вернул некорректный SHA ветки")
+        return sha.lower()
 
     def fetch_commit(self, repository: str, commit_sha: str, cache: Path) -> None:
         """Скачать коммит в уже созданный bare-кеш. Папки и worktree готовит loader."""

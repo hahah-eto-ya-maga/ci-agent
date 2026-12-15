@@ -1,0 +1,61 @@
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent"))
+
+from worker import process_task
+
+
+class BranchTests(unittest.TestCase):
+    def setUp(self):
+        self.task = dict(id=42, repository="owner/repo", branch="main",
+                         attempts=1, commit_sha="a" * 40)
+        self.db = Mock()
+        self.loader = Mock()
+        self.loader.logs_path.return_value = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.head = self.loader.github.branch_head
+        self.head.return_value = self.task["commit_sha"]
+        self.client = Mock()
+        self.ask = self.client.chat.completions.create
+        self.message = Mock(content="done", tool_calls=[])
+        self.ask.return_value.choices = [Mock(message=self.message)]
+        self.enterContext(patch("worker.task_logging"))
+
+    def execute(self):
+        process_task(self.task, self.db, self.client, "model", self.loader)
+
+    def test_stale_commit_skips_workspace(self):
+        self.head.return_value = "b" * 40
+        self.execute()
+        self.loader.prepare.assert_not_called()
+        self.db.finish_task.assert_called_once_with(self.task, "superseded")
+
+    def test_late_webhook_for_old_commit_does_not_cancel_current_head(self):
+        self.db.latest_competing_task.return_value = 43
+        self.execute()
+        self.db.finish_task.assert_called_once_with(self.task, "completed", result="done")
+
+    def test_new_commit_stops_session_before_tool(self):
+        self.head.side_effect = ["a" * 40, "b" * 40]
+        self.db.latest_competing_task.side_effect = [None, 43]
+        self.message.tool_calls = [Mock()]
+        with patch("core.session.AgentSession._run_tool") as tool:
+            self.execute()
+        self.ask.assert_called_once()
+        tool.assert_not_called()
+        self.db.finish_task.assert_called_once_with(self.task, "superseded")
+
+    def test_final_head_check_discards_obsolete_result(self):
+        self.db.latest_competing_task.return_value = None
+        self.head.side_effect = ["a" * 40, "b" * 40]
+        self.execute()
+        self.db.finish_task.assert_called_once_with(self.task, "superseded")
+
+    def test_no_branch_skips_head_checks(self):
+        self.task["branch"] = None
+        self.execute()
+        self.head.assert_not_called()
+        self.db.finish_task.assert_called_once_with(self.task, "completed", result="done")
