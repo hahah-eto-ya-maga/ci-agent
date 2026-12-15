@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ci-agent"
+version = "0.1.0"
+description = "Terminal client for CI Agent"
+requires-python = ">=3.10"
+dependencies = ["typer>=0.16", "rich>=13", "httpx>=0.27"]
+
+[project.scripts]
+ci-agent = "ci_agent.main:app"
+
+[tool.setuptools.packages.find]
+where = ["src"]
