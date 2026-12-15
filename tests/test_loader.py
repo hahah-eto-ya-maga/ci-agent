@@ -9,8 +9,18 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent"))
 
-from services.repository_loader import RepositoryLoader, RepositoryLoadError
+from services.repository_loader import RepositoryLoader, RepositoryLoadError, ci_error_excerpt
 from services.github_client import GitHubClient, GitHubError
+
+
+class DiagnosticTests(unittest.TestCase):
+    def test_prefers_test_failure_over_runner_exit(self):
+        logs = ("2026-01-01T10:00:00Z FAIL: test_add\n"
+                "AssertionError: -1 != 5\n##[error]Process completed with exit code 1.")
+        self.assertEqual(ci_error_excerpt(logs), "FAIL: test_add\nAssertionError: -1 != 5")
+
+    def test_no_diagnostics(self):
+        self.assertEqual(ci_error_excerpt("Installing dependencies"), "")
 
 
 class RepositoryLoaderTests(unittest.TestCase):

@@ -1,5 +1,7 @@
 import json
+import inspect
 import logging
+import time
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
@@ -16,15 +18,25 @@ from core.tools.shell import run_bash
 
 HookEvent = Literal["UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"]
 
+TOOL_HANDLERS = {
+    "bash": run_bash,
+    "read_file": run_read,
+    "write_file": run_write,
+    "edit_file": run_edit,
+    "glob": run_glob,
+}
+
 
 class AgentSession:
     def __init__(
         self, client: OpenAI, model: str, workdir: Path,
         logger: logging.Logger | None = None,
         check_active: Callable[[], None] | None = None,
+        emit: Callable[..., None] | None = None,
     ):
         self.client = client
         self.check_active = check_active
+        self.emit = emit or (lambda *args, **kwargs: None)
         self.model = model
         self.workdir = workdir.resolve()
         self.messages: list[dict] = []
@@ -58,17 +70,7 @@ class AgentSession:
         return self._run_query()
 
     def _run_tool(self, name: str, arguments: dict) -> str:
-        if name == "bash":
-            return run_bash(self.workdir, **arguments)
-        if name == "read_file":
-            return run_read(self.workdir, **arguments)
-        if name == "write_file":
-            return run_write(self.workdir, **arguments)
-        if name == "edit_file":
-            return run_edit(self.workdir, **arguments)
-        if name == "glob":
-            return run_glob(self.workdir, **arguments)
-        return f"Unknown tool: {name}"
+        return TOOL_HANDLERS[name](self.workdir, **arguments)
 
     def _run_query(self) -> str:
         api_messages = [{
@@ -80,6 +82,7 @@ class AgentSession:
         while True:
             if self.check_active:
                 self.check_active()
+            self.emit("model_requested")
             response = self.client.chat.completions.create(
                 model=self.model,
                 messages=api_messages,
@@ -88,6 +91,7 @@ class AgentSession:
             )
             assistant_message = response.choices[0].message
             if assistant_message.content:
+                self.emit("agent_message", text=assistant_message.content)
                 self.logger.info("Агент:\n%s", assistant_message.content)
             
             self.messages.append({
@@ -102,6 +106,7 @@ class AgentSession:
                 # callback(messages); строка возвращает задачу модели на доработку.
                 reason = self.trigger_hooks("Stop", self.messages)
                 if reason is not None:
+                    self.emit("revision_requested", reason=reason)
                     self.logger.info("Stop вернул задачу на доработку: %s", reason)
                     message = {"role": "user", "content": reason}
                     self.messages.append(message)
@@ -113,14 +118,30 @@ class AgentSession:
                 if self.check_active:
                     self.check_active()
                 tool_name = tool_call.function.name
+                call = {"name": tool_name, "call_id": tool_call.id}
                 args = None
+                started = None
+                outcome = "tool_rejected"
                 try:
                     args = json.loads(tool_call.function.arguments)
+                    if not isinstance(args, dict):
+                        raise TypeError("expected object")
+                    if tool_name not in TOOL_HANDLERS:
+                        raise ValueError(f"Unknown tool: {tool_name}")
+                    inspect.signature(TOOL_HANDLERS[tool_name]).bind(self.workdir, **args)
                     # callback(name, args); строка запрещает выполнение инструмента.
                     blocked = self.trigger_hooks("PreToolUse", tool_name, args)
                     if blocked is not None:
+                        outcome = "tool_blocked"
                         output = blocked
                     else:
+                        details = {
+                            k: v for k, v in args.items()
+                            if k in {"path", "command", "pattern", "old_text", "new_text"}
+                            and isinstance(v, str)
+                        }
+                        self.emit("tool_started", **call, args=details)
+                        started = time.monotonic()
                         output = self._run_tool(tool_name, args)
                 except json.JSONDecodeError:
                     output = "Error: Invalid JSON arguments from model"
@@ -128,6 +149,21 @@ class AgentSession:
                     output = f"Error: Invalid arguments for tool {tool_name}: {e}"
                 except Exception as e:
                     output = f"Error: {e}"
+
+                if started is not None:
+                    elapsed = round((time.monotonic() - started) * 1000)
+                    failed = output.startswith(("Error:", "Unknown tool:"))
+                    if tool_name == "bash":
+                        failed = output.split("\n", 1)[0] != "Код завершения: 0"
+                    # Содержимое исходных файлов остаётся в технических логах.
+                    if tool_name == "read_file" and not failed:
+                        preview = f"Прочитано символов: {len(output)}"
+                    else:
+                        preview = output
+                    self.emit("tool_finished", **call, duration_ms=elapsed,
+                              failed=failed, output=preview)
+                else:
+                    self.emit(outcome, **call, output=output)
 
                 # callback(name, args, output); args=None при ошибке JSON.
                 # Событие наблюдает результат, включая отказы и ошибки.

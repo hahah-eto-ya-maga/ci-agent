@@ -1,5 +1,6 @@
 import psycopg
 from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool, PoolTimeout
 
 from models.Task import Task, TaskStatus
@@ -56,6 +57,16 @@ class Database:
         with self.pool.connection() as conn:
             args = (task["repository"], task["branch"], task["commit_sha"])
             return conn.execute(query, args).fetchone()["id"]
+
+    def add_event(self, task: Task, event_type: str, data: dict) -> None:
+        query = """
+            INSERT INTO task_events(task_id, attempt, event_type, data)
+            SELECT id, attempts, %s, %s FROM tasks
+            WHERE id = %s AND status = 'running' AND attempts = %s
+            FOR UPDATE
+        """
+        with self.pool.connection() as conn:
+            conn.execute(query, (event_type, Jsonb(data), task["id"], task["attempts"]))
 
     def finish_task(
         self, task: Task, status: TaskStatus, *,

@@ -6,6 +6,25 @@ from pathlib import Path
 from services.github_client import GitHubClient, GitHubError
 from models.Task import Task
 
+
+def ci_error_excerpt(logs: str) -> str:
+    """Несколько диагностических строк из ci.log, без полного вывода сборки."""
+    diagnostics = []
+    fallback = []
+    for raw in logs.splitlines():
+        line = re.sub(r"\x1b\[[0-9;]*m", "", raw).strip()
+        line = re.sub(r"^\d{4}-\d\d-\d\dT\S+Z\s+", "", line)
+        if re.search(r"\b[\w.]+(?:Error|Exception):|\b(?:FAIL|FAILED|ERROR)[: ]|\berror TS\d+:", line):
+            target = diagnostics
+        elif re.search(r"##\[error\]|::error|\berror:", line, re.I):
+            target = fallback
+        else:
+            continue
+        if line not in target and len(target) < 3:
+            target.append(line)
+    return "\n".join((diagnostics or fallback)[:3])
+
+
 class RepositoryLoadError(Exception):
     """Не удалось подготовить рабочую копию задания."""
 
@@ -32,10 +51,13 @@ class RepositoryLoader:
         workspace = self.workspace_path(repository, task_id)
         return workspace.parent.parent / "logs" / f"task-{task_id}"
 
-    def prepare(self, task: Task) -> Path:
+    def prepare(self, task: Task, *, emit=None) -> Path:
         """Вернуть рабочую папку только после подготовки кода и логов CI."""
         workspace = self.workspace_path(task["repository"], task["id"])
         self.load(task["repository"], task["commit_sha"], workspace)
+        if emit:
+            emit("checkout_ready")
+            emit("ci_logs_downloading", run_id=task["run_id"], run_attempt=task["run_attempt"])
         try:
             logs = self.github.get_workflow_logs(
                 task["repository"], task["run_id"], task["run_attempt"],
@@ -43,6 +65,8 @@ class RepositoryLoader:
             # Не перезаписываем одноимённый файл из репозитория.
             with (workspace / "ci.log").open("x", encoding="utf-8") as file:
                 file.write(logs)
+            if emit:
+                emit("ci_diagnostics", excerpt=ci_error_excerpt(logs))
         except (GitHubError, OSError) as error:
             raise RepositoryLoadError(f"Не удалось подготовить логи CI: {error}") from error
         return workspace

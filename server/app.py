@@ -1,11 +1,13 @@
 import hashlib
 import hmac
+import json
 import os
 import re
+from threading import BoundedSemaphore
 from pathlib import Path
 
 from dotenv import load_dotenv
-from flask import Flask, request
+from flask import Flask, Response, request
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from server.database import Database, DatabaseError, PoolTimeout
@@ -15,6 +17,7 @@ load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
 app = Flask(__name__)
 db = Database()
+streams = BoundedSemaphore(4)
 app.config["MAX_CONTENT_LENGTH"] = 25 * 1024 * 1024
 
 # Доверяем одному nginx. Порт приложения должен быть доступен только ему.
@@ -24,6 +27,63 @@ app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+
+@app.before_request
+def authorize_api():
+    if not request.path.startswith("/api/"):
+        return
+    token = os.getenv("CI_AGENT_TOKEN")
+    if not token:
+        return {"error": "History API disabled"}, 503
+    header = request.headers.get("Authorization", "")
+    if not hmac.compare_digest(header.encode(), f"Bearer {token}".encode()):
+        return {"error": "Unauthorized"}, 401
+
+
+@app.get("/api/tasks")
+def tasks():
+    try:
+        return {"tasks": db.tasks()}
+    except (DatabaseError, PoolTimeout):
+        return {"error": "Task queue unavailable"}, 503
+
+
+def stream_events(task_id: int, after: int):
+    try:
+        for event in db.follow(task_id, after):
+            if event is None:
+                yield ": heartbeat\n\n"
+            else:
+                yield f"id: {event['id']}\ndata: {json.dumps(event)}\n\n"
+        yield "event: end\ndata: {}\n\n"
+    except (DatabaseError, PoolTimeout):
+        app.logger.exception("Ошибка потока задания %s", task_id)
+        yield "event: error\ndata: {}\n\n"
+
+
+@app.get("/api/tasks/<int:task_id>/events")
+def events(task_id: int):
+    try:
+        after = int(request.headers.get("Last-Event-ID", request.args.get("after", "0")))
+        if not (0 <= after < 2**63 and 0 < task_id < 2**63):
+            raise ValueError
+    except ValueError:
+        return {"error": "Invalid cursor or task id"}, 400
+    try:
+        page = db.event_page(task_id, after)
+    except (DatabaseError, PoolTimeout):
+        return {"error": "History unavailable"}, 503
+    if page is None:
+        return {"error": "Task not found"}, 404
+    if request.accept_mimetypes.best != "text/event-stream":
+        return page, {"Cache-Control": "no-store"}
+    if not streams.acquire(blocking=False):
+        return {"error": "Too many streams"}, 429
+    response = Response(stream_events(task_id, after), mimetype="text/event-stream",
+                        headers={"X-Accel-Buffering": "no", "Cache-Control": "no-store"})
+    response.call_on_close(streams.release)
+    return response
 
 
 @app.post("/webhook")

@@ -40,3 +40,11 @@ docker compose down           # остановка
 
 [Установка CLI](cli/README.md) через pipx выполняется отдельно от Docker.
 Запусти `ci-agent` для интерактивного режима или `ci-agent status` для проверки сервера.
+Для просмотра задач задай отдельный случайный `CI_AGENT_TOKEN` на сервере и в клиенте.
+Если база уже существует, примени [миграции](db/README.md) перед обновлением.
+
+```bash
+ci-agent tasks
+ci-agent watch 42
+ci-agent logs 42 --verbose
+```

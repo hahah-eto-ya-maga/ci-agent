@@ -6,6 +6,7 @@ from openai import OpenAI
 from core.session import AgentSession
 from models.Task import Task
 from services.database import Database, DatabaseError, DatabaseTimeout
+from services.events import EventEmitter
 from services.repository_loader import RepositoryLoader
 from services.task_logging import task_logging
 
@@ -39,11 +40,14 @@ def run_task(
             last_checked = competing
 
     check_head()
-    workspace = loader.prepare(task)
+    emit = EventEmitter(db, task)
+    emit("workspace_preparing")
+    workspace = loader.prepare(task, emit=emit)
+    emit("workspace_ready")
     task_logger.info("Код и логи CI подготовлены: %s", workspace)
     session = AgentSession(
         client=client, model=model, workdir=workspace, logger=task_logger,
-        check_active=check_active,
+        check_active=check_active, emit=emit,
     )
     result = session.submit(
         f"Исправь падение CI в {task['repository']}. "
