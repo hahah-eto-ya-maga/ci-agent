@@ -1,16 +1,20 @@
 import hashlib
 import hmac
 import os
+import re
 from pathlib import Path
 
 from dotenv import load_dotenv
 from flask import Flask, request
 from werkzeug.middleware.proxy_fix import ProxyFix
 
+from server.database import Database, DatabaseError, PoolTimeout
+
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
 app = Flask(__name__)
+db = Database()
 app.config["MAX_CONTENT_LENGTH"] = 25 * 1024 * 1024
 
 # Доверяем одному nginx. Порт приложения должен быть доступен только ему.
@@ -52,6 +56,37 @@ def webhook():
     if run.get("conclusion") != "failure":
         return {"status": "ignored"}
 
-    # Пока только фиксируем событие. Фоновый запуск агента подключим здесь позже.
-    app.logger.warning("CI failure: run_id=%s", run.get("id"))
-    return {"status": "received", "run_id": run.get("id")}
+    repo = payload.get("repository")
+    repository = repo.get("full_name") if isinstance(repo, dict) else None
+    run_id = run.get("id")
+    attempt = run.get("run_attempt")
+    sha = run.get("head_sha")
+    branch = run.get("head_branch")
+
+    if (
+        not isinstance(repository, str)
+        or not re.fullmatch(r"[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+", repository)
+        or any(part in {".", ".."} for part in repository.split("/"))
+    ):
+        return {"error": "Invalid repository.full_name"}, 400
+    if type(run_id) is not int or not 0 < run_id < 2**63:
+        return {"error": "Invalid workflow_run.id"}, 400
+    if type(attempt) is not int or not 0 < attempt < 2**31:
+        return {"error": "Invalid workflow_run.run_attempt"}, 400
+    if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-fA-F]{40}", sha):
+        return {"error": "Invalid workflow_run.head_sha"}, 400
+    if branch is not None and (not isinstance(branch, str) or "\x00" in branch):
+        return {"error": "Invalid workflow_run.head_branch"}, 400
+
+    try:
+        task_id = db.enqueue_task(
+            repository=repository.lower(), run_id=run_id, run_attempt=attempt,
+            commit_sha=sha.lower(), branch=branch,
+        )
+    except (DatabaseError, PoolTimeout):
+        app.logger.exception("Ошибка записи задания CI: run_id=%s", run_id)
+        return {"error": "Task queue unavailable"}, 503
+
+    if task_id is None:
+        return {"status": "duplicate", "run_id": run_id}
+    return {"status": "queued", "task_id": task_id, "run_id": run_id}, 202
