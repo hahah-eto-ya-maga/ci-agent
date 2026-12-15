@@ -7,7 +7,7 @@ from rich.panel import Panel
 from rich.text import Text
 
 from ci_agent.client import ClientError, check_health
-from ci_agent.history import history
+from ci_agent.history import history, replay_demo
 
 
 app = typer.Typer(help="Терминальный клиент CI Agent", add_completion=False)
@@ -42,7 +42,7 @@ def main(
 
     console.print(Panel(Text(ctx.obj), title=f"CI Agent {version('ci-agent')}",
                         title_align="left", border_style="cyan", width=64))
-    help_text = "/tasks   /logs ID   /watch ID   /status   /help   /exit\nПодробности: /logs ID --verbose"
+    help_text = "/demo   /tasks   /logs ID   /watch ID   /status   /help   /exit\nПодробности: /logs ID --verbose"
     console.print(help_text, style="dim")
     while True:
         try:
@@ -51,6 +51,8 @@ def main(
                 break
             if command == "/status":
                 show_status(ctx.obj)
+            elif command == "/demo":
+                replay_demo(console)
             elif command == "/tasks":
                 history(console, ctx.obj, "tasks")
             elif command.startswith(("/logs", "/watch")):
@@ -73,6 +75,13 @@ def main(
         except (EOFError, KeyboardInterrupt):
             console.print()
             break
+
+
+@app.command()
+def demo(watch: bool = typer.Option(False, "--watch"),
+         verbose: bool = typer.Option(False, "--verbose", "-v")):
+    """Показать запись тестового запуска без подключения к серверу."""
+    replay_demo(console, verbose, watch)
 
 
 @app.command()

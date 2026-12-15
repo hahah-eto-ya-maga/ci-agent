@@ -1,0 +1,301 @@
+{
+  "events": [
+    {
+      "attempt": 0,
+      "created_at": "2026-12-15T14:28:25.257043+00:00",
+      "data": {},
+      "event_type": "task_queued",
+      "id": 30
+    },
+    {
+      "attempt": 1,
+      "created_at": "2026-12-15T14:28:25.268555+00:00",
+      "data": {},
+      "event_type": "task_started",
+      "id": 31
+    },
+    {
+      "attempt": 1,
+      "created_at": "2026-12-15T14:28:28.276224+00:00",
+      "data": {},
+      "event_type": "workspace_preparing",
+      "id": 32
+    },
+    {
+      "attempt": 1,
+      "created_at": "2026-12-15T14:28:28.323106+00:00",
+      "data": {},
+      "event_type": "checkout_ready",
+      "id": 33
+    },
+    {
+      "attempt": 1,
+      "created_at": "2026-12-15T14:28:28.324831+00:00",
+      "data": {
+        "run_attempt": 1
+      },
+      "event_type": "ci_logs_downloading",
+      "id": 34
+    },
+    {
+      "attempt": 1,
+      "created_at": "2026-12-15T14:28:28.326924+00:00",
+      "data": {
+        "excerpt": "FAIL: test_add (test_calc.TestAdd.test_add)\nAssertionError: -1 != 5\nFAILED (failures=1)"
+      },
+      "event_type": "ci_diagnostics",
+      "id": 35
+    },
+    {
+      "attempt": 1,
+      "created_at": "2026-12-15T14:28:28.328472+00:00",
+      "data": {},
+      "event_type": "workspace_ready",
+      "id": 36
+    },
+    {
+      "attempt": 1,
+      "created_at": "2026-12-15T14:28:28.332100+00:00",
+      "data": {},
+      "event_type": "model_requested",
+      "id": 37
+    },
+    {
+      "attempt": 1,
+      "created_at": "2026-12-15T14:28:32.334076+00:00",
+      "data": {
+        "text": "Демо. Проверю, какой тест упал."
+      },
+      "event_type": "agent_message",
+      "id": 38
+    },
+    {
+      "attempt": 1,
+      "created_at": "2026-12-15T14:28:32.337255+00:00",
+      "data": {
+        "args": {
+          "path": "ci.log"
+        },
+        "call_id": "1",
+        "name": "read_file"
+      },
+      "event_type": "tool_started",
+      "id": 39
+    },
+    {
+      "attempt": 1,
+      "created_at": "2026-12-15T14:28:32.339031+00:00",
+      "data": {
+        "call_id": "1",
+        "duration_ms": 0,
+        "failed": false,
+        "name": "read_file",
+        "output": "Прочитано символов: 508"
+      },
+      "event_type": "tool_finished",
+      "id": 40
+    },
+    {
+      "attempt": 1,
+      "created_at": "2026-12-15T14:28:32.341288+00:00",
+      "data": {},
+      "event_type": "model_requested",
+      "id": 41
+    },
+    {
+      "attempt": 1,
+      "created_at": "2026-12-15T14:28:36.343242+00:00",
+      "data": {
+        "text": "Воспроизведу ошибку на том же коммите."
+      },
+      "event_type": "agent_message",
+      "id": 42
+    },
+    {
+      "attempt": 1,
+      "created_at": "2026-12-15T14:28:36.346643+00:00",
+      "data": {
+        "args": {
+          "command": "python -m unittest -v"
+        },
+        "call_id": "2",
+        "name": "bash"
+      },
+      "event_type": "tool_started",
+      "id": 43
+    },
+    {
+      "attempt": 1,
+      "created_at": "2026-12-15T14:28:36.563279+00:00",
+      "data": {
+        "call_id": "2",
+        "duration_ms": 215,
+        "failed": true,
+        "name": "bash",
+        "output": "Код завершения: 1\ntest_add (test_calc.TestAdd.test_add) ... FAIL\n\n======================================================================\nFAIL: test_add (test_calc.TestAdd.test_add)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/workspace/test_calc.py\", line 5, in test_add\n    self.assertEqual(add(2, 3), 5)\nAssertionError: -1 != 5\n\n----------------------------------------------------------------------\nRan 1 test in 0.000s\n\nFAILED (failures=1)"
+      },
+      "event_type": "tool_finished",
+      "id": 44
+    },
+    {
+      "attempt": 1,
+      "created_at": "2026-12-15T14:28:36.566121+00:00",
+      "data": {},
+      "event_type": "model_requested",
+      "id": 45
+    },
+    {
+      "attempt": 1,
+      "created_at": "2026-12-15T14:28:40.567928+00:00",
+      "data": {
+        "text": "Ожидалось 5, получили -1. Посмотрю реализацию add."
+      },
+      "event_type": "agent_message",
+      "id": 46
+    },
+    {
+      "attempt": 1,
+      "created_at": "2026-12-15T14:28:40.571148+00:00",
+      "data": {
+        "args": {
+          "path": "calculator.py"
+        },
+        "call_id": "3",
+        "name": "read_file"
+      },
+      "event_type": "tool_started",
+      "id": 47
+    },
+    {
+      "attempt": 1,
+      "created_at": "2026-12-15T14:28:40.572989+00:00",
+      "data": {
+        "call_id": "3",
+        "duration_ms": 0,
+        "failed": false,
+        "name": "read_file",
+        "output": "Прочитано символов: 31"
+      },
+      "event_type": "tool_finished",
+      "id": 48
+    },
+    {
+      "attempt": 1,
+      "created_at": "2026-12-15T14:28:40.575123+00:00",
+      "data": {},
+      "event_type": "model_requested",
+      "id": 49
+    },
+    {
+      "attempt": 1,
+      "created_at": "2026-12-15T14:28:44.576873+00:00",
+      "data": {
+        "text": "Вместо сложения используется вычитание. Заменю знак."
+      },
+      "event_type": "agent_message",
+      "id": 50
+    },
+    {
+      "attempt": 1,
+      "created_at": "2026-12-15T14:28:44.581862+00:00",
+      "data": {
+        "args": {
+          "new_text": "return a + b",
+          "old_text": "return a - b",
+          "path": "calculator.py"
+        },
+        "call_id": "4",
+        "name": "edit_file"
+      },
+      "event_type": "tool_started",
+      "id": 51
+    },
+    {
+      "attempt": 1,
+      "created_at": "2026-12-15T14:28:44.583557+00:00",
+      "data": {
+        "call_id": "4",
+        "duration_ms": 0,
+        "failed": false,
+        "name": "edit_file",
+        "output": "Edited calculator.py"
+      },
+      "event_type": "tool_finished",
+      "id": 52
+    },
+    {
+      "attempt": 1,
+      "created_at": "2026-12-15T14:28:44.585635+00:00",
+      "data": {},
+      "event_type": "model_requested",
+      "id": 53
+    },
+    {
+      "attempt": 1,
+      "created_at": "2026-12-15T14:28:48.587396+00:00",
+      "data": {
+        "text": "Запущу тест повторно."
+      },
+      "event_type": "agent_message",
+      "id": 54
+    },
+    {
+      "attempt": 1,
+      "created_at": "2026-12-15T14:28:48.590137+00:00",
+      "data": {
+        "args": {
+          "command": "python -m unittest -v"
+        },
+        "call_id": "5",
+        "name": "bash"
+      },
+      "event_type": "tool_started",
+      "id": 55
+    },
+    {
+      "attempt": 1,
+      "created_at": "2026-12-15T14:28:48.786140+00:00",
+      "data": {
+        "call_id": "5",
+        "duration_ms": 194,
+        "failed": false,
+        "name": "bash",
+        "output": "Код завершения: 0\ntest_add (test_calc.TestAdd.test_add) ... ok\n\n----------------------------------------------------------------------\nRan 1 test in 0.000s\n\nOK"
+      },
+      "event_type": "tool_finished",
+      "id": 56
+    },
+    {
+      "attempt": 1,
+      "created_at": "2026-12-15T14:28:48.788855+00:00",
+      "data": {},
+      "event_type": "model_requested",
+      "id": 57
+    },
+    {
+      "attempt": 1,
+      "created_at": "2026-12-15T14:28:52.790554+00:00",
+      "data": {
+        "text": "Готово. add(2, 3) возвращает 5. Один тест прошёл."
+      },
+      "event_type": "agent_message",
+      "id": 58
+    },
+    {
+      "attempt": 1,
+      "created_at": "2026-12-15T14:28:52.793122+00:00",
+      "data": {},
+      "event_type": "task_completed",
+      "id": 59
+    }
+  ],
+  "more": false,
+  "task": {
+    "branch": "main",
+    "commit_sha": "50e598981289cd201cd8856839daf742b464c942",
+    "id": 2,
+    "repository": "demo/calculator",
+    "run_attempt": 1,
+    "status": "completed"
+  }
+}
