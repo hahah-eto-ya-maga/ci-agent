@@ -63,7 +63,7 @@ jobs:
     timeout-minutes: 10
     services:
       postgres:
-        image: postgres:17-alpine
+        image: public.ecr.aws/docker/library/postgres:17-alpine
         env:
           POSTGRES_PASSWORD: local-test
           POSTGRES_DB: ci_agent_test
@@ -101,7 +101,7 @@ jobs:
           persist-credentials: false
       - name: Build images and test workspace write restrictions
         run: |
-          docker compose build agent server
+          docker compose build --build-arg REGISTRY=public.ecr.aws/docker/library agent server
           docker compose run --rm --no-deps -T agent python - < tests/container/test_shell.py
         env:
           MODEL_ID: unused

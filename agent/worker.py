@@ -11,6 +11,8 @@ from storage.database import Database, DatabaseError, DatabaseTimeout
 from storage.events import EventEmitter
 from workspace.publisher import PublicationError, PublishedFix, publish_fix
 from workspace.loader import RepositoryLoader
+from workspace import Workspace
+from workspace.backends.local import LocalBackend
 from storage.task_logging import task_logging
 
 
@@ -45,25 +47,24 @@ def run_task(
     check_head()
     emit = EventEmitter(db, task)
     emit("workspace_preparing")
-    workspace = loader.prepare(task, emit=emit)
-    emit("workspace_ready")
-    task_logger.info("Код и логи CI подготовлены: %s", workspace)
-    session = AgentSession(
-        client=client, model=config.model, workdir=workspace, logger=task_logger,
-        check_active=check_active, emit=emit,
-        protected_paths=config.protected_paths,
-    )
-    publish = task["repository"].lower() == config.publish_repository
-    result = session.submit(
-        f"Исправь падение CI в {task['repository']}. "
-        f"Код находится в {workspace}. Логи находятся в ci.log. "
-        "Найди причину, исправь код и запусти проверки. Не делай commit или push."
-    )
+    checkout = loader.prepare(task, emit=emit)
+    with Workspace(LocalBackend(checkout), protected_paths=config.protected_paths) as workspace:
+        emit("workspace_ready")
+        task_logger.info("Код и логи CI подготовлены: %s", workspace.working_dir)
+        session = AgentSession(
+            client=client, model=config.model, workspace=workspace, logger=task_logger,
+            check_active=check_active, emit=emit,
+        )
+        result = session.submit(
+            f"Исправь падение CI в {task['repository']}. "
+            f"Код находится в {workspace.working_dir}. Логи находятся в ci.log. "
+            "Найди причину, исправь код и запусти проверки. Не делай commit или push."
+        )
     check_head()
     published = None
-    if publish:
+    if task["repository"].lower() == config.publish_repository:
         try:
-            published = publish_fix(github, task, workspace, config.protected_paths, check_head, emit)
+            published = publish_fix(github, task, checkout, config.protected_paths, check_head, emit)
         except PublicationError as exc:
             emit("publication_failed", reason=str(exc))
             raise

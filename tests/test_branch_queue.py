@@ -17,6 +17,8 @@ class BranchTests(unittest.TestCase):
         self.db = Mock()
         self.loader = Mock()
         self.loader.logs_path.return_value = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.loader.prepare.return_value = self.loader.logs_path.return_value / "checkout"
+        self.loader.prepare.return_value.mkdir()
         self.github = Mock()
         self.head = self.github.branch_head
         self.config = WorkerConfig('model', 'test-key')
@@ -36,6 +38,7 @@ class BranchTests(unittest.TestCase):
         with patch("worker.publish_fix", return_value=fix) as publish:
             self.execute()
         self.assertIs(publish.call_args.args[0], self.github)
+        self.assertEqual(publish.call_args.args[2], self.loader.prepare.return_value)
         self.assertEqual(publish.call_args.args[3], self.config.protected_paths)
         self.db.finish_task.assert_not_called()
         self.db.wait_for_ci.assert_called_once_with(

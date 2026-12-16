@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from core.paths import is_protected
-from core.tools.shell import command_env
+from workspace.backends.local import command_env
 from models.task import Task
 from github.client import GitHubClient
 

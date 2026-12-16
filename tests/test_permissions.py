@@ -10,12 +10,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent"))
 from core.hooks.permissions import permission_hook
 from core.paths import is_protected, parse_protected_paths
 from core.session import AgentSession
+from workspace import Workspace
+from workspace.backends.local import LocalBackend
 
 
 class PermissionTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
-        self.rules = parse_protected_paths()
+        self.workspace = self.enterContext(Workspace(LocalBackend(self.root)))
+        self.rules = self.workspace.protected_paths
 
     def test_defaults(self):
         for path in [".github/workflows/ci.yml", ".git/config", ".env", "src/.env.local",
@@ -24,8 +27,8 @@ class PermissionTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertTrue(is_protected(path, self.rules))
                 for tool in ("edit_file", "write_file"):
-                    self.assertIsNotNone(permission_hook(self.root, self.rules, tool, {"path": path}))
-                self.assertIsNone(permission_hook(self.root, self.rules, "read_file", {"path": path}))
+                    self.assertIsNotNone(permission_hook(self.workspace, tool, {"path": path}))
+                self.assertIsNone(permission_hook(self.workspace, "read_file", {"path": path}))
         for path in ["src/testable.py", "tests_extra/code.py", "src/main.py", "env.py"]:
             self.assertFalse(is_protected(path, self.rules))
 
@@ -45,7 +48,7 @@ class PermissionTests(unittest.TestCase):
         alias = self.root / "source.py"
         alias.hardlink_to(target)
         for path in [alias, self.root / "src/../.env", self.root.parent / "outside"]:
-            self.assertIsNotNone(permission_hook(self.root, self.rules, "edit_file", {"path": str(path)}))
+            self.assertIsNotNone(permission_hook(self.workspace, "edit_file", {"path": str(path)}))
 
     def test_agent_sees_denial_and_can_fix_source_instead(self):
         client = Mock()
@@ -60,7 +63,8 @@ class PermissionTests(unittest.TestCase):
             NS(choices=[NS(message=NS(content="done", tool_calls=[]))]),
         ]
         events = []
-        session = AgentSession(client, "test", self.root, protected_paths=parse_protected_paths("config.py"),
+        workspace = self.enterContext(Workspace(LocalBackend(self.root), protected_paths=parse_protected_paths("config.py")))
+        session = AgentSession(client, "test", workspace,
                                emit=lambda kind, **data: events.append(kind))
         session.submit("fix")
         self.assertEqual(protected.read_text(), "original")
