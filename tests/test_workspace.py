@@ -76,6 +76,31 @@ class SessionWorkspaceTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "commands"):
                 workspace.run("pwd")
 
+    def test_only_successful_checks_after_edits_are_replayable(self):
+        for last, args, expected in [
+            ("bash", {"command": "git diff"}, "npm test"),
+            ("run_tests", {"command": "npm test"}, None),
+            ("write_file", {"path": "app.js", "content": "new"}, None),
+        ]:
+            with self.subTest(last=last):
+                backend = Mock(spec_set=LocalBackend)
+                backend.working_dir = "/project"
+                backend.resolve_write_path.side_effect = lambda path: path
+                backend.run.side_effect = [CommandResult(0, "OK", ""), CommandResult(1, "", "failed")]
+                calls = [
+                    NS(id="1", function=NS(name="run_tests", arguments='{"command":"npm test"}')),
+                    NS(id="2", function=NS(name=last, arguments=json.dumps(args))),
+                ]
+                client = Mock()
+                client.chat.completions.create.side_effect = [
+                    NS(choices=[NS(message=NS(content=None, tool_calls=calls))]),
+                    NS(choices=[NS(message=NS(content="done", tool_calls=[]))]),
+                ]
+                with Workspace(backend) as workspace:
+                    session = AgentSession(client, "test", workspace)
+                    session.submit("fix")
+                    self.assertEqual(session.test_command, expected)
+
     def test_every_tool_uses_injected_workspace(self):
         backend = Mock(spec_set=LocalBackend)
         backend.working_dir = "/virtual/project"

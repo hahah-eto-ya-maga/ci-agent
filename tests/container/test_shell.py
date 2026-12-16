@@ -8,6 +8,7 @@ sys.path.insert(0, "/app/agent")
 from core.tools.shell import run_bash
 from workspace import Workspace
 from workspace.backends.local import LocalBackend
+from workspace.publisher import PublicationError, run_checks
 
 
 class ShellTests(unittest.TestCase):
@@ -29,6 +30,12 @@ class ShellTests(unittest.TestCase):
                 "import unittest\nclass Test(unittest.TestCase):\n    def test_ok(self): pass\n"
             )
             self.assertIn("Ran 1 test", run_bash(workspace, "python -m unittest discover -v"))
+            run_checks(root, "python -m unittest discover -v")
+            (root / "verify.py").write_text("assert open('.gitignore').read() == 'original'")
+            run_checks(root, "python verify.py")
+            with self.assertRaises(PublicationError):
+                run_checks(root, "echo changed > .gitignore")
+            self.assertEqual(protected.read_text(), "original")
 
 
 if __name__ == "__main__":

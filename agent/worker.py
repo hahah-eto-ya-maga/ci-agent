@@ -58,13 +58,17 @@ def run_task(
         result = session.submit(
             f"Исправь падение CI в {task['repository']}. "
             f"Код находится в {workspace.working_dir}. Логи находятся в ci.log. "
-            "Найди причину, исправь код и запусти проверки. Не делай commit или push."
+            "Изучи ci.log, workflow и конфигурацию проекта. Определи, какие тесты "
+            "воспроизводят падение, и исправь код. После последней правки обязательно "
+            "вызови run_tests с командой проверок из корня проекта (несколько через &&). "
+            "Если запустить тесты невозможно, объясни причину. Не делай commit или push."
         )
     check_head()
     published = None
     if task["repository"].lower() == config.publish_repository:
         try:
-            published = publish_fix(github, task, checkout, config.protected_paths, check_head, emit)
+            published = publish_fix(github, task, checkout, config.protected_paths, check_head, emit,
+                                    test_command=session.test_command)
         except PublicationError as exc:
             emit("publication_failed", reason=str(exc))
             raise

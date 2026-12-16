@@ -12,7 +12,7 @@ from core.hooks.logging import log_tool_call, log_tool_result
 from core.hooks.permissions import permission_hook
 from core.tools.definitions import TOOLS
 from core.tools.files import run_edit, run_glob, run_read, run_write
-from core.tools.shell import run_bash
+from core.tools.shell import format_result, run_bash, run_tests
 from workspace import Workspace
 
 
@@ -20,6 +20,7 @@ HookEvent = Literal["UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"]
 
 TOOL_HANDLERS = {
     "bash": run_bash,
+    "run_tests": run_tests,
     "read_file": run_read,
     "write_file": run_write,
     "edit_file": run_edit,
@@ -39,6 +40,7 @@ class AgentSession:
         self.emit = emit or (lambda *args, **kwargs: None)
         self.model = model
         self.workspace = workspace
+        self.test_command: str | None = None
         self.messages: list[dict] = []
         self.logger = logger if logger is not None else logging.getLogger(__name__)
         self.hooks: dict[HookEvent, list[Callable[..., str | None]]] = {
@@ -70,14 +72,19 @@ class AgentSession:
         return self._run_query()
 
     def _run_tool(self, name: str, arguments: dict) -> str:
-        return TOOL_HANDLERS[name](self.workspace, **arguments)
+        result = TOOL_HANDLERS[name](self.workspace, **arguments)
+        if name == "run_tests":
+            if result.exit_code == 0:
+                self.test_command = arguments["command"]
+            return format_result(result)
+        return result
 
     def _run_query(self) -> str:
         api_messages = [{
             "role": "system",
             "content": (
                 f"You are a coding agent at {self.workspace.working_dir}. "
-                "Use bash for inspection and tests only. Use edit_file or write_file for changes. "
+                "Use bash for inspection and run_tests for tests. Use edit_file or write_file for changes. "
                 "Only tracked files can be published. Protected names apply at any depth, "
                 "multi-part paths are relative to the repository root. Do not modify: "
                 + ", ".join(self.workspace.protected_paths)
@@ -122,6 +129,8 @@ class AgentSession:
                 if self.check_active:
                     self.check_active()
                 tool_name = tool_call.function.name
+                if tool_name in ("run_tests", "write_file", "edit_file"):
+                    self.test_command = None
                 call = {"name": tool_name, "call_id": tool_call.id}
                 args = None
                 started = None
@@ -157,7 +166,7 @@ class AgentSession:
                 if started is not None:
                     elapsed = round((time.monotonic() - started) * 1000)
                     failed = output.startswith(("Error:", "Unknown tool:"))
-                    if tool_name == "bash":
+                    if tool_name in ("bash", "run_tests"):
                         failed = output.split("\n", 1)[0] != "Код завершения: 0"
                     # Содержимое исходных файлов остаётся в технических логах.
                     if tool_name == "read_file" and not failed:

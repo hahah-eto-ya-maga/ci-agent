@@ -27,7 +27,7 @@ def ensure_fix_pr(github: GitHubClient, task: PendingFix, run_id: int) -> PullRe
         f"CI Agent prepared a fix for [failed workflow run #{task['run_id']}]({original}).\n\n"
         f"- Original commit: {task['commit_sha']}\n"
         f"- Tested commit: {task['fix_commit_sha']}\n"
-        f"- Local checks: `python -m unittest discover -v` passed.\n"
+        "- Local checks passed on the prepared snapshot.\n"
         f"- [Repeat workflow run #{run_id}]({url}/actions/runs/{run_id}) passed.\n\n"
         "Please review the changes before merging."
     )

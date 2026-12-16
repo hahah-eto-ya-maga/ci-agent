@@ -8,6 +8,8 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent"))
 from core.paths import parse_protected_paths
 from github.client import GitHubClient, GitHubError
+from workspace.backends.base import CommandResult
+from workspace.backends.local import LocalBackend
 from workspace.publisher import PublicationError, publish_fix, run_checks
 
 
@@ -22,8 +24,7 @@ class PublisherTests(unittest.TestCase):
         self.code = self.repo / "calc.py"
         self.code.write_text("answer = 0\n")
         (self.repo / "test_calc.py").write_text(
-            "import unittest, calc\nclass Test(unittest.TestCase):\n"
-            "    def test_answer(self): self.assertEqual(calc.answer, 42)\n"
+            "import calc\nassert calc.answer == 42\n"
         )
         self.git("add", ".")
         self.git("-c", "user.name=Test", "-c", "user.email=t@example.org", "commit", "-m", "base")
@@ -42,11 +43,21 @@ class PublisherTests(unittest.TestCase):
 
         self.enterContext(patch("subprocess.run", local))
 
-    def publish(self, protected=""):
+        # На хосте нет Landlock. Выполняем только фиксированный тест из этой фикстуры.
+        def run(backend, command):
+            self.assertEqual(command, "python test_calc.py")
+            directory = Path(backend.working_dir)
+            self.assertFalse((directory / "ci.log").exists())
+            result = original([sys.executable, "test_calc.py"], cwd=directory, capture_output=True, text=True)
+            return CommandResult(result.returncode, result.stdout, result.stderr)
+
+        self.enterContext(patch.object(LocalBackend, "run", run))
+
+    def publish(self, protected="", command="python test_calc.py"):
         task = dict(repository="test/repo", branch="main", commit_sha=self.base,
                     run_id=123, run_attempt=1)
         return publish_fix(self.github, task, self.repo, parse_protected_paths(protected),
-                           self.check_head, self.emit)
+                           self.check_head, self.emit, test_command=command)
 
     def test_push_only_checked_snapshot(self):
         self.publish()
@@ -55,7 +66,8 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(self.git("diff", "--name-only", self.base, branch), "calc.py")
         self.assertEqual(self.git("show", branch + ":calc.py"), "answer = 42")
         self.assertEqual(self.git("rev-parse", "HEAD"), self.base)
-        self.emit.assert_any_call("checks_passed", count=1)
+        self.emit.assert_any_call("checks_started", command="python test_calc.py")
+        self.emit.assert_any_call("checks_passed")
         self.check_head.assert_called_once()
 
     def test_no_update_of_existing_branch(self):
@@ -70,10 +82,21 @@ class PublisherTests(unittest.TestCase):
             self.publish()
         self.assertFalse(self.git("branch", "--list", "ci-agent/*"))
 
+    def test_missing_check_blocks_push(self):
+        with self.assertRaisesRegex(PublicationError, "run_tests"):
+            self.publish(command=None)
+        self.assertFalse(self.git("branch", "--list", "ci-agent/*"))
+
     def test_empty_suite_is_not_success(self):
-        with tempfile.TemporaryDirectory() as empty:
-            with self.assertRaises(PublicationError):
-                run_checks(Path(empty))
+        with patch.object(LocalBackend, "run", return_value=CommandResult(0, "", "Ran 0 tests in 0s")):
+            with self.assertRaisesRegex(PublicationError, "Тесты не найдены"):
+                run_checks(self.repo, "python -m unittest")
+
+    def test_timeout_blocks_push(self):
+        with patch.object(LocalBackend, "run", side_effect=TimeoutError):
+            with self.assertRaisesRegex(PublicationError, "120"):
+                self.publish()
+        self.assertFalse(self.git("branch", "--list", "ci-agent/*"))
 
     def test_no_tracked_changes(self):
         self.git("restore", "calc.py")
