@@ -1,11 +1,11 @@
 import re
 import subprocess
 import sys
-from collections.abc import Set
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from core.paths import is_protected
 from core.tools.shell import command_env
 from models.task import Task
 from github.client import GitHubClient
@@ -37,7 +37,7 @@ def run_checks(directory: Path) -> int:
     return int(counts[-1])
 
 
-def publish_fix(github: GitHubClient, task: Task, workspace: Path, allowed: Set[str],
+def publish_fix(github: GitHubClient, task: Task, workspace: Path, protected_paths: tuple[str, ...],
                 check_head, emit) -> PublishedFix:
     repo, base = task["repository"], task["commit_sha"]
     branch = f"ci-agent/fix-{task['run_id']}-{task['run_attempt']}"
@@ -61,8 +61,11 @@ def publish_fix(github: GitHubClient, task: Task, workspace: Path, allowed: Set[
         paths = git("diff", "--cached", "--name-only", "-z", base).split("\0")[:-1]
         if not paths:
             raise PublicationError("Нет изменений для публикации")
-        if not set(paths) <= allowed or git("diff", "--cached", "--summary", base):
-            raise PublicationError("Разрешена только правка содержимого файлов из PUBLISH_FILES")
+        for path in paths:
+            if is_protected(path, protected_paths):
+                raise PublicationError(f"Изменён защищённый путь: {path}")
+        if git("diff", "--cached", "--summary", base):
+            raise PublicationError("Разрешена только правка содержимого отслеживаемых файлов")
 
         tree = git("write-tree").strip()
         snapshot = root / "checks"

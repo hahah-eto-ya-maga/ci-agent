@@ -5,6 +5,8 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from core.paths import parse_protected_paths
+
 
 def required(name: str) -> str:
     value = os.getenv(name)
@@ -24,19 +26,18 @@ class WorkerConfig:
     base_url: str | None = None
     github_token: str | None = field(default=None, repr=False)
     publish_repository: str = ""
-    publish_files: frozenset[str] = frozenset()
+    protected_paths: tuple[str, ...] = field(default_factory=parse_protected_paths)
 
     @classmethod
     def from_env(cls):
         load_dotenv(Path(__file__).resolve().parents[1] / ".env")
-        paths = os.getenv("PUBLISH_FILES", "").split(",")
         return cls(
             model=required("MODEL_ID"),
             api_key=required("OPENAI_API_KEY"),
             base_url=os.getenv("OPENAI_BASE_URL"),
             github_token=os.getenv("GITHUB_TOKEN"),
             publish_repository=publish_repository(),
-            publish_files=frozenset(path.strip() for path in paths if path.strip()),
+            protected_paths=parse_protected_paths(os.getenv("PROTECTED_PATHS", "")),
         )
 
 

@@ -32,11 +32,11 @@ class BranchTests(unittest.TestCase):
 
     def test_push_releases_worker_without_finishing_task(self):
         fix = Mock(branch="ci-agent/fix-14-2", sha="b" * 40, url="https://example.org")
-        self.config = WorkerConfig("model", "test-key", publish_repository="owner/repo",
-                                   publish_files=frozenset({"calc.py"}))
+        self.config = WorkerConfig("model", "test-key", publish_repository="owner/repo")
         with patch("worker.publish_fix", return_value=fix) as publish:
             self.execute()
         self.assertIs(publish.call_args.args[0], self.github)
+        self.assertEqual(publish.call_args.args[3], self.config.protected_paths)
         self.db.finish_task.assert_not_called()
         self.db.wait_for_ci.assert_called_once_with(
             self.task, fix.branch, fix.sha, f"done\n\n{fix.branch} · {fix.url}")
