@@ -134,9 +134,9 @@ class Timeline:
         row = Text(f"◆ Вызов #{self.calls}  ", style="bold cyan")
         row.append(clean(name), style="bold bright_yellow")
         self.write(row)
-        prefix = {"bash": "$ ", "glob": "Шаблон  "}.get(name, "Файл  ")
+        prefix = {"bash": "$ ", "run_tests": "$ ", "glob": "Шаблон  "}.get(name, "Файл  ")
         argument = Text(prefix, style="bold yellow")
-        argument.append(clean(target), style="bright_yellow" if name == "bash" else "bold default")
+        argument.append(clean(target), style="bright_yellow" if "command" in args else "bold default")
         self.write(Padding(argument, (0, 0, 0, 2), expand=False))
 
     def finish(self, data):
@@ -144,7 +144,7 @@ class Timeline:
         failed = data["failed"]
         color = "red" if failed else "green"
         output = clean(data["output"]).rstrip("\n")
-        if data["name"] == "bash":
+        if data["name"] in ("bash", "run_tests"):
             self.commands += 1
         row = Text("  ✗ Ошибка" if failed else "  ✓ Успешно", style=f"bold {color}")
         if number is None:
@@ -191,9 +191,12 @@ class Timeline:
                 label = "Создан черновик PR" if data["status"] == "created" else "PR уже существует"
                 self.write(Text(f"  {label} · {data['url']}", style="cyan"))
         elif kind == "checks_started":
-            self.write(Text("  ◷ Проверка перед публикацией · unittest", style="bright_blue"))
+            self.write(Text("  ◷ Проверка перед публикацией", style="bright_blue"))
+            if command := data.get("command"):
+                self.write(Text("    $ " + clean(command), style="bright_yellow"))
         elif kind == "checks_passed":
-            self.write(Text(f"  ✓ Проверка пройдена · тестов {data['count']}", style="green"))
+            detail = f" · тестов {data['count']}" if "count" in data else ""
+            self.write(Text("  ✓ Проверка пройдена" + detail, style="green"))
         elif kind == "fix_published":
             self.write(Text(f"  ✓ Push · {data['branch']}", style="bold green"))
             self.write(Text(f"    {data['url']}", style="cyan"))

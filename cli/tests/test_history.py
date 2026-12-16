@@ -6,6 +6,17 @@ from ci_agent.history import Timeline
 
 
 class TimelineTests(unittest.TestCase):
+    def test_selected_checks(self):
+        console = Console(width=80, color_system=None)
+        timeline = Timeline(console, False)
+        with console.capture() as capture:
+            for kind, data in [("checks_started", {"command": "npm test"}), ("checks_passed", {})]:
+                timeline.render({"event_type": kind, "data": data,
+                                 "created_at": "2026-12-16T12:00:00+00:00"}, live=False)
+        self.assertIn("$ npm test", capture.get())
+        self.assertIn("Проверка пройдена", capture.get())
+        self.assertNotIn("unittest", capture.get())
+
     def test_tool_and_model_messages(self):
         events = [
             ("workspace_ready", {}),

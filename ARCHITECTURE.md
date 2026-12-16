@@ -65,8 +65,9 @@ flowchart TD
    Команды выполняются в контейнере воркера. Допустим только доверенный код.
 5. **Публикация.** Без автопубликации сессия завершается статусом `completed`.
    При включённой публикации [publisher.py](agent/workspace/publisher.py) проверяет
-   изменения по тем же [правилам путей](agent/core/paths.py) и запускает unittest
-   на отдельной копии снимка. Перед push
+   изменения по тем же [правилам путей](agent/core/paths.py) и повторяет команду
+   последнего успешного `run_tests` на отдельной копии снимка. Любая новая правка
+   или неудачный вызов `run_tests` сбрасывает предыдущий результат. Перед push
    воркер сверяет SHA исходной ветки. После push он записывает `waiting_ci`
    и может взять следующее задание.
 6. **Повторный CI.** Поллер ищет тот же workflow по ветке и SHA исправления,
@@ -89,6 +90,7 @@ Git-копией на диске воркера. В Docker она находит
 edit_file → Workspace.read_text  → LocalBackend.read_bytes
           → Workspace.write_text → проверка пути → LocalBackend.write_bytes
 bash      → Workspace.run        → LocalBackend.run → setpriv → /bin/sh
+run_tests → Workspace.run        → LocalBackend.run → setpriv → /bin/sh
 ```
 
 | Операция сессии | Метод рабочей среды |

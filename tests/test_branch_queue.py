@@ -8,6 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent"))
 
 from config import WorkerConfig
 from worker import process_task
+from workspace.backends.base import CommandResult
 
 
 class BranchTests(unittest.TestCase):
@@ -35,8 +36,17 @@ class BranchTests(unittest.TestCase):
     def test_push_releases_worker_without_finishing_task(self):
         fix = Mock(branch="ci-agent/fix-14-2", sha="b" * 40, url="https://example.org")
         self.config = WorkerConfig("model", "test-key", publish_repository="owner/repo")
-        with patch("worker.publish_fix", return_value=fix) as publish:
+        tool = Mock(id="check")
+        tool.function.name = "run_tests"
+        tool.function.arguments = '{"command":"pytest -q"}'
+        self.ask.side_effect = [
+            Mock(choices=[Mock(message=Mock(content=None, tool_calls=[tool]))]),
+            Mock(choices=[Mock(message=self.message)]),
+        ]
+        with patch("worker.publish_fix", return_value=fix) as publish, \
+                patch("worker.LocalBackend.run", return_value=CommandResult(0, "2 passed", "")):
             self.execute()
+        self.assertEqual(publish.call_args.kwargs["test_command"], "pytest -q")
         self.assertIs(publish.call_args.args[0], self.github)
         self.assertEqual(publish.call_args.args[2], self.loader.prepare.return_value)
         self.assertEqual(publish.call_args.args[3], self.config.protected_paths)

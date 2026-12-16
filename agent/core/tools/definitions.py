@@ -3,10 +3,27 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "bash",
-            "description": "Inspect files or run tests with a read-only workspace. Use edit_file or write_file for changes.",
+            "description": "Inspect the read-only workspace. Use run_tests for tests and edit_file or write_file for changes.",
             "parameters": {
                 "type": "object",
                 "properties": {"command": {"type": "string"}},
+                "required": ["command"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "run_tests",
+            "description": (
+                "Run the project's tests from the repository root in a read-only workspace. "
+                "Choose the command from the failing CI job and project files. After edits, "
+                "run the full relevant checks in one command using &&. The last test command "
+                "will be repeated on a clean snapshot before push. Never mask failures."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {"command": {"type": "string", "minLength": 1}},
                 "required": ["command"]
             }
         }

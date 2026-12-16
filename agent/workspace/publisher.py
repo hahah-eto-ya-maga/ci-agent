@@ -1,12 +1,12 @@
-import re
 import subprocess
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from core.paths import is_protected
-from workspace.backends.local import command_env
+from core.tools.shell import run_tests
+from workspace import Workspace
+from workspace.backends.local import LocalBackend
 from models.task import Task
 from github.client import GitHubClient
 
@@ -22,23 +22,22 @@ class PublishedFix:
     url: str
 
 
-def run_checks(directory: Path) -> int:
+def run_checks(directory: Path, command: str) -> None:
     try:
-        result = subprocess.run(
-            [sys.executable, "-m", "unittest", "discover", "-v"],
-            cwd=directory, env=command_env(), capture_output=True,
-            text=True, errors="replace", timeout=120,
-        )
-    except subprocess.TimeoutExpired as exc:
+        with Workspace(LocalBackend(directory)) as workspace:
+            result = run_tests(workspace, command)
+    except TimeoutError as exc:
         raise PublicationError("Тесты не завершились за 120 секунд") from exc
-    counts = re.findall(r"^Ran (\d+) tests? in ", result.stderr, re.MULTILINE)
-    if result.returncode or not counts or not int(counts[-1]):
-        raise PublicationError("Тесты не прошли или не найдены")
-    return int(counts[-1])
+    except (OSError, ValueError) as exc:
+        raise PublicationError(str(exc)) from exc
+    if result.exit_code:
+        raise PublicationError(f"Проверка снимка завершилась с кодом {result.exit_code}")
 
 
 def publish_fix(github: GitHubClient, task: Task, workspace: Path, protected_paths: tuple[str, ...],
-                check_head, emit) -> PublishedFix:
+                check_head, emit, *, test_command: str | None) -> PublishedFix:
+    if not test_command:
+        raise PublicationError("После последней правки нет успешного запуска run_tests")
     repo, base = task["repository"], task["commit_sha"]
     branch = f"ci-agent/fix-{task['run_id']}-{task['run_attempt']}"
     if not task.get("branch") or task["branch"].startswith("ci-agent/fix-"):
@@ -70,9 +69,9 @@ def publish_fix(github: GitHubClient, task: Task, workspace: Path, protected_pat
         tree = git("write-tree").strip()
         snapshot = root / "checks"
         git("checkout-index", "--all", "--prefix=checks/")
-        emit("checks_started")
-        count = run_checks(snapshot)
-        emit("checks_passed", count=count)
+        emit("checks_started", command=test_command)
+        run_checks(snapshot, test_command)
+        emit("checks_passed")
         sha = git("-c", "user.name=CI Agent", "-c", "user.email=ci-agent@users.noreply.github.com",
                   "commit-tree", tree, "-p", base, "-m", f"Fix CI failure in run {task['run_id']}").strip()
         check_head()
