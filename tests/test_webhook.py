@@ -39,6 +39,11 @@ class WebhookTests(unittest.TestCase):
             commit_sha="a" * 40, branch="fix/CI",
         )
 
+    def test_ignore_fix_branch(self):
+        self.payload["workflow_run"]["head_branch"] = "ci-agent/fix-123-2"
+        self.assertEqual(self.send().json["status"], "ignored")
+        self.enqueue.assert_not_called()
+
     def test_duplicate_without_branch(self):
         del self.payload["workflow_run"]["head_branch"]
         self.enqueue.return_value = None

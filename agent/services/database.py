@@ -68,6 +68,46 @@ class Database:
         with self.pool.connection() as conn:
             conn.execute(query, (event_type, Jsonb(data), task["id"], task["attempts"]))
 
+    def wait_for_ci(self, task: Task, branch: str, sha: str, result: str) -> None:
+        with self.pool.connection() as conn:
+            conn.execute("""
+                UPDATE tasks SET status = 'waiting_ci', fix_branch = %s,
+                    fix_commit_sha = %s, result = %s, finished_at = NULL
+                WHERE id = %s AND status = 'running' AND attempts = %s
+            """, (branch, sha, result, task["id"], task["attempts"]))
+
+    def pending_fixes(self, repository: str) -> list[dict]:
+        with self.pool.connection() as conn:
+            return conn.execute("""
+                SELECT id, repository, run_id, fix_branch, fix_commit_sha, fix_run_id
+                FROM tasks WHERE status = 'waiting_ci' AND repository = %s ORDER BY id
+            """, (repository,)).fetchall()
+
+    def record_ci_run(self, task: dict, run_id: int, conclusion: str | None) -> None:
+        with self.pool.connection() as conn:
+            # Привязка запуска и событие атомарны даже при двух поллерах.
+            conn.execute("""
+                WITH linked AS (
+                    UPDATE tasks SET fix_run_id = %s
+                    WHERE id = %s AND status = 'waiting_ci' AND fix_commit_sha = %s
+                      AND fix_run_id IS NULL
+                    RETURNING id, attempts, repository, fix_run_id
+                )
+                INSERT INTO task_events(task_id, attempt, event_type, data)
+                SELECT id, attempts, 'ci_run_found',
+                       jsonb_build_object('repository', repository, 'run_id', fix_run_id)
+                FROM linked
+            """, (run_id, task["id"], task["fix_commit_sha"]))
+            if conclusion:
+                passed = conclusion == "success"
+                conn.execute("""
+                    UPDATE tasks SET status = %s, error = %s, finished_at = now()
+                    WHERE id = %s AND status = 'waiting_ci'
+                      AND fix_run_id = %s AND fix_commit_sha = %s
+                """, ("succeeded" if passed else "failed",
+                      None if passed else f"GitHub Actions: {conclusion}",
+                      task["id"], run_id, task["fix_commit_sha"]))
+
     def finish_task(
         self, task: Task, status: TaskStatus, *,
         result: str | None = None, error: str | None = None,

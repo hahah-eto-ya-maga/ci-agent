@@ -1,4 +1,5 @@
 import logging
+import os
 import time
 
 from openai import OpenAI
@@ -7,6 +8,7 @@ from core.session import AgentSession
 from models.Task import Task
 from services.database import Database, DatabaseError, DatabaseTimeout
 from services.events import EventEmitter
+from services.git_publisher import PublicationError, PublishedFix, publish_fix
 from services.repository_loader import RepositoryLoader
 from services.task_logging import task_logging
 
@@ -21,7 +23,7 @@ class Superseded(Exception):
 def run_task(
     task: Task, db: Database, client: OpenAI, model: str,
     loader: RepositoryLoader, task_logger: logging.Logger,
-) -> str:
+) -> tuple[str, PublishedFix | None]:
     branch = task.get("branch")
     last_checked = None
 
@@ -49,14 +51,26 @@ def run_task(
         client=client, model=model, workdir=workspace, logger=task_logger,
         check_active=check_active, emit=emit,
     )
+    publish = task["repository"].lower() == os.getenv("PUBLISH_REPOSITORY", "").strip().lower()
+    files = {path.strip() for path in os.getenv("PUBLISH_FILES", "").split(",") if path.strip()}
+    scope = f" Менять можно только {', '.join(sorted(files))}." if publish else ""
     result = session.submit(
         f"Исправь падение CI в {task['repository']}. "
         f"Код находится в {workspace}. Логи находятся в ci.log. "
-        "Найди причину, исправь код и запусти проверки."
+        "Найди причину, исправь код и запусти проверки. Не делай commit или push." + scope
     )
     check_head()
+    published = None
+    if publish:
+        try:
+            published = publish_fix(loader.github, task, workspace, files, check_head, emit)
+        except PublicationError as exc:
+            emit("publication_failed", reason=str(exc))
+            raise
+        task_logger.info("Исправление опубликовано %s", published)
+        result += f"\n\n{published.branch} · {published.url}"
     task_logger.info("Сессия задания %s завершена", task["id"])
-    return result
+    return result, published
 
 
 def process_task(task: Task, db: Database, client: OpenAI, model: str, loader: RepositoryLoader):
@@ -69,7 +83,7 @@ def process_task(task: Task, db: Database, client: OpenAI, model: str, loader: R
                 task.get("run_id"), task.get("run_attempt"),
             )
             try:
-                result = run_task(task, db, client, model, loader, task_logger)
+                result, published = run_task(task, db, client, model, loader, task_logger)
             except Superseded:
                 task_logger.info("Задание %s устарело", task["id"])
                 raise
@@ -85,7 +99,10 @@ def process_task(task: Task, db: Database, client: OpenAI, model: str, loader: R
         logger.error("Ошибка задания %s: %s", task["id"], type(exc).__name__)
         db.finish_task(task, "failed", error=type(exc).__name__)
     else:
-        db.finish_task(task, "completed", result=result)
+        if published:
+            db.wait_for_ci(task, published.branch, published.sha, result)
+        else:
+            db.finish_task(task, "completed", result=result)
 
 
 def worker_loop(

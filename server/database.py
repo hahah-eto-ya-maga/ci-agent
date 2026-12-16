@@ -3,6 +3,8 @@ from psycopg import Error as DatabaseError
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool, PoolTimeout
 
+__all__ = ["Database", "DatabaseError", "PoolTimeout"]
+
 
 class Database:
     def __init__(self):
@@ -63,7 +65,7 @@ class Database:
                     yield event
                 if page["more"]:
                     continue
-                if page["task"]["status"] not in ("queued", "running"):
+                if page["task"]["status"] not in ("queued", "running", "waiting_ci"):
                     return
                 if not page["events"]:
                     yield None

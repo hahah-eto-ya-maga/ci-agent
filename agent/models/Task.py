@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Literal, TypedDict
 
-TaskStatus = Literal["queued", "running", "completed", "succeeded", "failed", "superseded"]
+TaskStatus = Literal["queued", "running", "waiting_ci", "completed", "succeeded", "failed", "superseded"]
 
 
 class Task(TypedDict):
@@ -11,6 +11,9 @@ class Task(TypedDict):
     run_attempt: int
     commit_sha: str
     branch: str | None
+    fix_commit_sha: str | None
+    fix_branch: str | None
+    fix_run_id: int | None
     status: TaskStatus
     attempts: int
     result: str | None

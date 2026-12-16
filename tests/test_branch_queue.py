@@ -27,6 +27,16 @@ class BranchTests(unittest.TestCase):
     def execute(self):
         process_task(self.task, self.db, self.client, "model", self.loader)
 
+    def test_push_releases_worker_without_finishing_task(self):
+        fix = Mock(branch="ci-agent/fix-14-2", sha="b" * 40, url="https://example.org")
+        with patch("worker.os") as env, \
+                patch("worker.publish_fix", return_value=fix):
+            env.getenv.side_effect = {"PUBLISH_REPOSITORY": "owner/repo", "PUBLISH_FILES": "calc.py"}.get
+            self.execute()
+        self.db.finish_task.assert_not_called()
+        self.db.wait_for_ci.assert_called_once_with(
+            self.task, fix.branch, fix.sha, f"done\n\n{fix.branch} · {fix.url}")
+
     def test_stale_commit_skips_workspace(self):
         self.head.return_value = "b" * 40
         self.execute()

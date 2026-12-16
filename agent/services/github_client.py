@@ -49,10 +49,25 @@ class GitHubClient:
             raise GitHubError(f"GitHub API: {method} {path} вернул HTTP {code}")
         return response
 
+    def recent_failed_runs(self, repository: str) -> list[dict]:
+        path = f"{self._repository_path(repository)}/actions/runs"
+        with self._request("GET", path, params={"status": "failure", "per_page": 30}) as response:
+            return response.json()["workflow_runs"]
+
     def get_workflow_run(self, repository: str, run_id: int) -> dict:
         path = f"{self._repository_path(repository)}/actions/runs/{run_id}"
         with self._request("GET", path) as response:
             return response.json()
+
+    def find_fix_run(self, repository: str, original_id: int, branch: str, sha: str) -> dict | None:
+        workflow = self.get_workflow_run(repository, original_id)["workflow_id"]
+        path = f"{self._repository_path(repository)}/actions/workflows/{int(workflow)}/runs"
+        params = {"event": "push", "branch": branch, "head_sha": sha}
+        with self._request("GET", path, params=params) as response:
+            runs = response.json()["workflow_runs"]
+        return next((run for run in runs if run["workflow_id"] == workflow
+                     and run["head_sha"] == sha and run["head_branch"] == branch
+                     and run["event"] == "push"), None)
 
     def branch_head(self, repository: str, branch: str) -> str:
         path = f"{self._repository_path(repository)}/branches/{quote(branch, safe='')}"
@@ -68,6 +83,19 @@ class GitHubClient:
         if not re.fullmatch(r"[0-9a-fA-F]{40}", commit_sha):
             raise GitHubError("Ожидается полный SHA коммита GitHub (40 символов)")
         commit_sha = commit_sha.lower()
+        self._git(["--git-dir", str(cache), "fetch", "--no-tags", "--depth=1",
+                   f"https://github.com/{repository}.git", f"{commit_sha}:refs/commits/{commit_sha}"])
+
+    def push_fix(self, repository: str, checkout: Path, sha: str, branch: str) -> None:
+        self._repository_path(repository)
+        if not re.fullmatch(r"ci-agent/fix-\d+-\d+", branch) or not re.fullmatch(r"[a-f0-9]{40}", sha):
+            raise GitHubError("Некорректная ветка или SHA исправления")
+        ref = f"refs/heads/{branch}"
+        # Пустое ожидаемое значение запрещает обновлять уже существующую ветку.
+        self._git(["-C", str(checkout), "push", f"--force-with-lease={ref}:",
+                   f"https://github.com/{repository}.git", f"{sha}:{ref}"])
+
+    def _git(self, args: list[str]) -> None:
         env = os.environ.copy()
         env["GIT_TERMINAL_PROMPT"] = "0"
         credentials = None
@@ -80,15 +108,14 @@ class GitHubClient:
             env[f"GIT_CONFIG_VALUE_{index}"] = f"Authorization: Basic {credentials}"
         try:
             result = subprocess.run(
-                ["git", "--git-dir", str(cache), "fetch", "--no-tags", "--depth=1",
-                 f"https://github.com/{repository}.git", f"{commit_sha}:refs/commits/{commit_sha}"],
+                ["git", *args],
                 capture_output=True, text=True, errors="replace",
                 timeout=self.git_timeout, env=env,
             )
         except (OSError, subprocess.TimeoutExpired) as error:
-            raise GitHubError(f"Не удалось скачать коммит из {repository}") from error
+            raise GitHubError("Не удалось выполнить Git") from error
         if result.returncode != 0:
-            message = result.stderr.strip() or "git fetch завершился ошибкой"
+            message = result.stderr.strip() or "Git завершился ошибкой"
             if self._token:
                 message = message.replace(self._token, "***")
             if credentials:

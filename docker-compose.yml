@@ -13,6 +13,7 @@ services:
       - ./db/001_tasks.sql:/docker-entrypoint-initdb.d/001_tasks.sql:ro
       - ./db/002_branch_queue.sql:/docker-entrypoint-initdb.d/002_branch_queue.sql:ro
       - ./db/003_task_events.sql:/docker-entrypoint-initdb.d/003_task_events.sql:ro
+      - ./db/004_waiting_ci.sql:/docker-entrypoint-initdb.d/004_waiting_ci.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 5s
@@ -52,6 +53,8 @@ services:
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
       MODEL_ID: ${MODEL_ID:?Set MODEL_ID in .env}
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      PUBLISH_REPOSITORY: ${PUBLISH_REPOSITORY:-}
+      PUBLISH_FILES: ${PUBLISH_FILES:-}
       PGHOST: postgres
       PGPORT: "5432"
       PGDATABASE: ${POSTGRES_DB:-ci_agent}
@@ -62,6 +65,27 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+
+  actions-poller:
+    profiles: ["poll"]
+    build:
+      context: .
+      dockerfile: agent/Dockerfile
+    command: ["python", "agent/poll_actions.py"]
+    restart: unless-stopped
+    environment:
+      POLL_REPOSITORY: ${POLL_REPOSITORY:-}
+      POLL_ACTOR: ${POLL_ACTOR:-}
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGDATABASE: ${POSTGRES_DB:-ci_agent}
+      PGUSER: ${POSTGRES_USER:-ci_agent}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:?Set GITHUB_WEBHOOK_SECRET in .env}
+    depends_on:
+      nginx:
+        condition: service_started
 
   nginx:
     image: nginx:stable-alpine

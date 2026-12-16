@@ -22,23 +22,28 @@
 повторяет проверку перед следующим запросом модели или запуском инструмента.
 Порядок доставки вебхуков не определяет актуальность коммита.
 
-Воркер записывает `finished_at` и один из статусов
+После публикации воркер сохраняет `fix_branch`, `fix_commit_sha` и ответ модели.
+Статус `waiting_ci` освобождает воркер и оставляет `finished_at` пустым.
+Поллер записывает `fix_run_id` и событие `ci_run_found`, когда обнаружит запуск.
+
+При завершении задачи воркер или поллер записывает `finished_at` и один из статусов
 
 - `completed` — ответ модели сохранён в `result`. Проверки CI ещё не подтверждены.
-- `failed` — ошибка выполнения, тип ошибки записан в `error`.
+- `succeeded` — GitHub Actions подтвердил успех повторного запуска.
+- `failed` — ошибка выполнения или завершение повторного CI без успеха. Причина записана в `error`.
 - `superseded` — SHA больше не совпадает с вершиной ветки.
 
-Статус `succeeded` зарезервирован для подтверждённого успеха проверок.
 Автоматического восстановления `running` после аварийного завершения пока нет.
 
 Docker выполняет SQL-файлы при создании новой базы. Для существующей
 базы остановите воркер, дождавшись окончания текущего задания, и примените
-недостающие миграции по порядку. Для перехода с версии 002 достаточно файла 003.
+недостающие миграции по порядку. Для перехода с версии 003 достаточно файла 004.
 
 ```powershell
 Get-Content -Raw db/001_tasks.sql | docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
 Get-Content -Raw db/002_branch_queue.sql | docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
 Get-Content -Raw db/003_task_events.sql | docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+Get-Content -Raw db/004_waiting_ci.sql | docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
 ```
 
 Если на одной ветке уже есть несколько `running`, вторая миграция откатится.

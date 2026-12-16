@@ -137,6 +137,8 @@ def webhook():
         return {"error": "Invalid workflow_run.head_sha"}, 400
     if branch is not None and (not isinstance(branch, str) or "\x00" in branch):
         return {"error": "Invalid workflow_run.head_branch"}, 400
+    if branch and branch.startswith("ci-agent/fix-"):
+        return {"status": "ignored"}
 
     try:
         task_id = db.enqueue_task(

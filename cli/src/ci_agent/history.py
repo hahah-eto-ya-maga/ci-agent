@@ -6,6 +6,8 @@ from importlib.resources import files
 
 import httpx
 from rich.console import Console
+from rich.markdown import Markdown
+from rich.padding import Padding
 from rich.panel import Panel
 from rich.segment import Segment
 from rich.table import Table
@@ -23,7 +25,7 @@ LABELS = {
     "workspace_ready": "Код и логи CI готовы",
     "model_requested": "Ожидание ответа модели…",
     "task_completed": "Сессия завершена",
-    "task_succeeded": "Проверки пройдены",
+    "task_succeeded": "Повторный CI прошёл",
     "task_failed": "Ошибка задания",
     "task_superseded": "Коммит устарел",
 }
@@ -68,6 +70,7 @@ class Timeline:
         self.message = None
         self.files = set()
         self.commands = 0
+        self.calls = 0
         self.in_panel = False
         self.first_line = False
 
@@ -81,7 +84,7 @@ class Timeline:
         if self.first_line and content is None:
             return
         self.first_line = False
-        if not isinstance(content, Text):
+        if content is None or isinstance(content, str):
             content = Text(content or " ", style=style or "")
         self.console.print(PanelPart(content, slice(1, -1)))
 
@@ -97,20 +100,14 @@ class Timeline:
             self.console.print(PanelPart(Text(" "), slice(-1, None)))
             self.in_panel = False
 
-    def show_message(self):
+    def show_message(self, final=False):
         if self.message is not None:
             self.write()
-            line = Text("● ", style="bold cyan")
-            line.append(clean(self.message).replace("\n", "\n  "), style="default")
-            self.write(line)
+            label = "● Ответ модели" if final else "● Комментарий модели"
+            self.write(Text(label, style="bold bright_magenta"))
+            body = Markdown(clean(self.message), hyperlinks=False, code_theme="ansi_dark")
+            self.write(Padding(body, (0, 0, 0, 2), expand=False))
             self.message = None
-
-    def flush(self):
-        self.show_message()
-        for key, (args, row, printed) in self.pending.items():
-            if not printed:
-                self.write(row)
-                self.pending[key] = (args, row, True)
 
     def section(self, name, stamp, color="cyan"):
         self.write()
@@ -127,39 +124,34 @@ class Timeline:
             width=min(88, self.console.width),
         ))
 
-    def tool(self, data, live):
+    def tool(self, data):
         name = data["name"]
         args = data["args"]
         target = args.get("path") or args.get("pattern") or args.get("command", "")
-        self.show_message()
-        label = {"bash": "$", "read_file": "Чтение", "edit_file": "Правка",
-                 "glob": "Поиск", "write_file": "Запись"}.get(name, name)
-        style = "bold yellow" if name in ("edit_file", "write_file") else "cyan"
-        row = Text("  └ ", style="dim")
-        row.append(clean(label) + " ", style=style)
-        row.append(clean(target).replace("\n", "\n    "), style="bold default")
-        key = data.get("call_id")
-        self.pending[key] = (args, row, live)
-        if live:
-            self.write(row)
+        self.calls += 1
+        self.pending[data.get("call_id")] = (args, self.calls)
+        self.write()
+        row = Text(f"◆ Вызов #{self.calls}  ", style="bold cyan")
+        row.append(clean(name), style="bold bright_yellow")
+        self.write(row)
+        prefix = {"bash": "$ ", "glob": "Шаблон  "}.get(name, "Файл  ")
+        argument = Text(prefix, style="bold yellow")
+        argument.append(clean(target), style="bright_yellow" if name == "bash" else "bold default")
+        self.write(Padding(argument, (0, 0, 0, 2), expand=False))
 
     def finish(self, data):
-        args, row, printed = self.pending.pop(
-            data.get("call_id"), ({}, Text("  └ " + clean(data["name"])), False)
-        )
+        args, number = self.pending.pop(data.get("call_id"), ({}, None))
         failed = data["failed"]
         color = "red" if failed else "green"
-        output = clean(data["output"])
+        output = clean(data["output"]).rstrip("\n")
         if data["name"] == "bash":
             self.commands += 1
-        if printed:
-            row = Text("  ")
-        if failed or data["name"] == "bash" or self.verbose:
-            row.append("  ✗ Ошибка" if failed else "  ✓ Успешно", style=f"bold {color}")
+        row = Text("  ✗ Ошибка" if failed else "  ✓ Успешно", style=f"bold {color}")
+        if number is None:
+            row.append("  " + clean(data["name"]))
         if self.verbose:
-            row.append(f"  {data['duration_ms']} мс", style="dim")
-        if not printed or row.plain.strip():
-            self.write(row)
+            row.append(f"  ·  {data['duration_ms']} мс", style="default")
+        self.write(row)
         if failed:
             self.write(Text("    " + error_summary(output), style="bold red"))
         elif data["name"] in ("edit_file", "write_file"):
@@ -173,14 +165,33 @@ class Timeline:
                     if not self.verbose and len(lines) > 3:
                         self.write("      …", style="dim")
         if self.verbose and output:
-            self.write(Text("    " + output.replace("\n", "\n    "), style="dim"))
+            self.write(Text("  Вывод " + clean(data["name"]), style="bold cyan"))
+            self.write(Padding(Text(output), (0, 0, 0, 4), expand=False))
 
     def render(self, event, live=False):
         kind, data = event["event_type"], event["data"]
         stamp = datetime.fromisoformat(event["created_at"]).astimezone().strftime("%H:%M:%S")
-        if kind not in ("tool_started", "task_completed", "task_succeeded"):
+        if kind in ("checks_started", "publication_failed") and self.in_panel:
+            self.show_message(final=True)
+            self.close_panel()
+            self.section("Публикация исправления · воркер", stamp)
+        elif kind not in ("task_completed", "task_succeeded"):
             self.show_message()
-        if kind == "ci_diagnostics":
+        if kind == "task_waiting_ci":
+            self.write(Text("  ◷ Ожидание повторного CI в GitHub Actions", style="bright_blue"))
+        elif kind == "ci_run_found":
+            self.write(Text(f"  https://github.com/{data['repository']}/actions/runs/{data['run_id']}",
+                            style="cyan"))
+        elif kind == "checks_started":
+            self.write(Text("  ◷ Проверка перед публикацией · unittest", style="bright_blue"))
+        elif kind == "checks_passed":
+            self.write(Text(f"  ✓ Проверка пройдена · тестов {data['count']}", style="green"))
+        elif kind == "fix_published":
+            self.write(Text(f"  ✓ Push · {data['branch']}", style="bold green"))
+            self.write(Text(f"    {data['url']}", style="cyan"))
+        elif kind == "publication_failed":
+            self.write(Text("  ✗ Публикация отменена · " + clean(data["reason"]), style="red"))
+        elif kind == "ci_diagnostics":
             self.ci(data["excerpt"] or "В логе не найдены явные строки ошибки.")
         elif kind == "workspace_ready":
             if not self.has_ci:
@@ -188,10 +199,12 @@ class Timeline:
             self.open_panel(stamp)
         elif kind == "agent_message":
             self.message = data["text"]
-            if live:
-                self.show_message()
+        elif kind == "model_requested":
+            if self.verbose or live:
+                self.write()
+                self.write(Text(f"◷ {stamp}  Ожидание ответа модели…", style="bright_blue"))
         elif kind == "tool_started":
-            self.tool(data, live)
+            self.tool(data)
         elif kind == "tool_finished":
             self.finish(data)
         elif kind in ("tool_rejected", "tool_blocked"):
@@ -199,19 +212,18 @@ class Timeline:
         elif kind == "revision_requested":
             self.write(Text("  Доработка · " + clean(data["reason"]), style="yellow"))
         elif kind in ("task_completed", "task_succeeded", "task_failed", "task_superseded"):
-            for _, row, printed in self.pending.values():
-                if not printed:
-                    self.write(row)
-                self.write("  Результат вызова не сохранён", style="yellow")
+            for _, number in self.pending.values():
+                self.write(f"  Результат вызова #{number} не сохранён", style="yellow")
             self.pending.clear()
             color = {"task_failed": "red", "task_superseded": "yellow"}.get(kind, "green")
             self.close_panel()
             self.section("Результат", stamp, color)
             summary = Text(LABELS[kind], style=f"bold {color}")
-            summary.append(f"  ·  Изменено файлов: {len(self.files)}  ·  Команд: {self.commands}",
+            summary.append(f"  ·  Вызовов: {self.calls}  ·  Изменено файлов: {len(self.files)}"
+                           f"  ·  Команд: {self.commands}",
                            style="default")
             self.write(summary)
-            self.show_message()
+            self.show_message(final=True)
             if data.get("error"):
                 self.write(Text(clean(data["error"]), style="red"))
         elif self.verbose or (live and kind in ("task_started", "workspace_preparing")):
@@ -234,7 +246,7 @@ def replay_demo(console: Console, verbose: bool = False, watch: bool = False):
             if watch and event["event_type"] in ("agent_message", "tool_finished"):
                 time.sleep(0.7)
             timeline.render(event, live=watch)
-        timeline.flush()
+        timeline.show_message()
     finally:
         timeline.close_panel()
 
@@ -274,11 +286,10 @@ def history(console: Console, url: str, command: str, task_id: int = 0, verbose:
                         break
                 if not after:
                     console.print("Для этой задачи пока нет событий.")
-                if command == "watch" and task["status"] in ("queued", "running"):
-                    timeline.flush()
+                if command == "watch" and task["status"] in ("queued", "running", "waiting_ci"):
                     for event in follow(client, path, after):
                         timeline.render(event, live=True)
-                timeline.flush()
+                timeline.show_message()
             finally:
                 timeline.close_panel()
     except (httpx.HTTPError, httpx.InvalidURL, OSError) as exc:
