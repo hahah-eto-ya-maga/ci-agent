@@ -1,0 +1,106 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.12"
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: python -m pip install ruff==0.14.10
+      - run: ruff check agent server tests cli/src cli/tests
+
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: python -m pip install -r agent/requirements.txt -r server/requirements.txt
+      - run: python -m unittest discover -s tests -v
+
+  cli:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: python -m pip install ./cli
+      - run: python -m unittest discover -s cli/tests -v
+      - run: ci-agent --help
+
+  postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: local-test
+          POSTGRES_DB: ci_agent_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ci_agent_test"
+          --health-interval 3s --health-timeout 3s --health-retries 10
+    env:
+      PGHOST: localhost
+      PGDATABASE: ci_agent_test
+      PGUSER: postgres
+      PGPASSWORD: local-test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: python -m pip install "psycopg[binary,pool]>=3.2.4"
+      - name: Apply migrations
+        run: |
+          for file in db/*.sql; do
+            psql -v ON_ERROR_STOP=1 -f "$file"
+          done
+      - run: python -m unittest discover -s tests/integration -v
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: docker compose build agent server
+        env:
+          OPENAI_API_KEY: unused
+          GITHUB_WEBHOOK_SECRET: unused
+          POSTGRES_PASSWORD: unused
