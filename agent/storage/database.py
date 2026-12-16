@@ -3,7 +3,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool, PoolTimeout
 
-from models.Task import Task, TaskStatus
+from models.task import PendingFix, PullRequestResult, Task, TaskStatus
 
 DatabaseError = psycopg.Error
 DatabaseTimeout = PoolTimeout
@@ -76,14 +76,19 @@ class Database:
                 WHERE id = %s AND status = 'running' AND attempts = %s
             """, (branch, sha, result, task["id"], task["attempts"]))
 
-    def pending_fixes(self, repository: str) -> list[dict]:
+    def pending_fixes(self, repository: str) -> list[PendingFix]:
         with self.pool.connection() as conn:
             return conn.execute("""
-                SELECT id, repository, run_id, fix_branch, fix_commit_sha, fix_run_id
-                FROM tasks WHERE status = 'waiting_ci' AND repository = %s ORDER BY id
+                SELECT id, repository, run_id, run_attempt, branch, commit_sha,
+                       fix_branch, fix_commit_sha, fix_run_id,
+                       (SELECT count(*) FROM task_events e
+                        WHERE e.task_id = t.id AND e.attempt = t.attempts
+                          AND e.event_type = 'pull_request' AND e.data->>'status' = 'error') AS pr_failures
+                FROM tasks t WHERE status = 'waiting_ci' AND repository = %s ORDER BY id
             """, (repository,)).fetchall()
 
-    def record_ci_run(self, task: dict, run_id: int, conclusion: str | None) -> None:
+    def record_ci_run(self, task: PendingFix, run_id: int, conclusion: str | None,
+                      *, pr: PullRequestResult | None = None) -> None:
         with self.pool.connection() as conn:
             # Привязка запуска и событие атомарны даже при двух поллерах.
             conn.execute("""
@@ -98,6 +103,14 @@ class Database:
                        jsonb_build_object('repository', repository, 'run_id', fix_run_id)
                 FROM linked
             """, (run_id, task["id"], task["fix_commit_sha"]))
+            if pr:
+                conn.execute("""
+                    INSERT INTO task_events(task_id, attempt, event_type, data)
+                    SELECT id, attempts, 'pull_request', %s FROM tasks
+                    WHERE id = %s AND status = 'waiting_ci'
+                      AND fix_run_id = %s AND fix_commit_sha = %s
+                    FOR UPDATE
+                """, (Jsonb(pr), task["id"], run_id, task["fix_commit_sha"]))
             if conclusion:
                 passed = conclusion == "success"
                 conn.execute("""

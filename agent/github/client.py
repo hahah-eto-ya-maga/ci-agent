@@ -158,11 +158,23 @@ class GitHubClient:
         except (requests.RequestException, zipfile.BadZipFile, RuntimeError) as error:
             raise GitHubError("Не удалось скачать или прочитать архив логов CI") from error
 
+    def find_pull_request(self, repository: str, head: str, base: str) -> dict | None:
+        path = f"{self._repository_path(repository)}/pulls"
+        owner = repository.split("/")[0]
+        # Закрытый вручную PR для этой ветки повторно не открываем.
+        params = {"state": "all", "head": f"{owner}:{head}", "base": base}
+        with self._request("GET", path, params=params) as response:
+            for pr in response.json():
+                source = pr["head"]
+                if (source["ref"] == head and pr["base"]["ref"] == base
+                        and (source.get("repo") or {}).get("full_name", "").lower() == repository.lower()):
+                    return pr
+        return None
+
     def create_pull_request(
         self, repository: str, title: str, head: str, base: str,
         body: str = "", draft: bool = True,
     ) -> dict:
-        # Ветка head должна быть опубликована заранее. Сам метод не делает git push.
         path = f"{self._repository_path(repository)}/pulls"
         with self._request("POST", path, status=201, json={
             "title": title, "head": head, "base": base, "body": body, "draft": draft,

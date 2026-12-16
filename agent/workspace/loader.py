@@ -3,8 +3,8 @@ import re
 import subprocess
 from pathlib import Path
 
-from services.github_client import GitHubClient, GitHubError
-from models.Task import Task
+from github.client import GitHubClient, GitHubError
+from models.task import Task
 
 
 def ci_error_excerpt(logs: str) -> str:

@@ -76,6 +76,8 @@ services:
     environment:
       POLL_REPOSITORY: ${POLL_REPOSITORY:-}
       POLL_ACTOR: ${POLL_ACTOR:-}
+      CREATE_DRAFT_PR: ${CREATE_DRAFT_PR:-false}
+      PUBLISH_REPOSITORY: ${PUBLISH_REPOSITORY:-}
       PGHOST: postgres
       PGPORT: "5432"
       PGDATABASE: ${POSTGRES_DB:-ci_agent}

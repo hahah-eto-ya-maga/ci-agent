@@ -20,6 +20,7 @@ class TimelineTests(unittest.TestCase):
             ("fix_published", {"branch": "ci-agent/fix-123-1", "url": "https://example.org/commit"}),
             ("task_waiting_ci", {}),
             ("ci_run_found", {"repository": "owner/repo", "run_id": 88}),
+            ("pull_request", {"status": "created", "url": "https://github.com/owner/repo/pull/3"}),
             ("task_succeeded", {}),
         ]
         for live in (False, True):
@@ -46,5 +47,6 @@ class TimelineTests(unittest.TestCase):
                     self.assertIn("Ожидание повторного CI", text)
                     self.assertIn("https://github.com/owner/repo/actions/runs/88", text)
                     self.assertIn("Повторный CI прошёл", text)
+                    self.assertIn("Создан черновик PR · https://github.com/owner/repo/pull/3", text)
                     self.assertEqual("Ожидание ответа модели" in text, live or verbose)
                     self.assertEqual("[bold]OK[/bold]" in text, verbose)

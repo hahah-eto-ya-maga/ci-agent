@@ -182,6 +182,14 @@ class Timeline:
         elif kind == "ci_run_found":
             self.write(Text(f"  https://github.com/{data['repository']}/actions/runs/{data['run_id']}",
                             style="cyan"))
+        elif kind == "pull_request":
+            if data["status"] == "error":
+                self.write(Text("  ✗ Не удалось оформить PR · подробности в логах actions-poller", style="yellow"))
+            elif data["status"] == "skipped":
+                self.write(Text("  PR пропущен · " + data["reason"], style="yellow"))
+            else:
+                label = "Создан черновик PR" if data["status"] == "created" else "PR уже существует"
+                self.write(Text(f"  {label} · {data['url']}", style="cyan"))
         elif kind == "checks_started":
             self.write(Text("  ◷ Проверка перед публикацией · unittest", style="bright_blue"))
         elif kind == "checks_passed":

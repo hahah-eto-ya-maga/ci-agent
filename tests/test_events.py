@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent"))
 
 from core.session import AgentSession
-from services.events import EventEmitter
+from storage.events import EventEmitter
 from server.app import app, db
 
 
@@ -41,7 +41,7 @@ class EventTests(unittest.TestCase):
 
     def test_redact_before_truncating(self):
         database = Mock()
-        with patch("services.task_logging.os") as env:
+        with patch("storage.task_logging.os") as env:
             env.getenv.side_effect = lambda name: "masked" if name == "GITHUB_TOKEN" else None
             emit = EventEmitter(database, {"id": 5})
             emit("tool_started", args={"command": "masked\x00" + "x" * 8000})

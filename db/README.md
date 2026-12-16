@@ -96,6 +96,7 @@ Get-Content -Raw db/004_waiting_ci.sql | docker compose exec -T postgres sh -c '
 | Инструменты | `tool_started`, `tool_finished`, `tool_blocked`, `tool_rejected` |
 | Проверка и публикация | `checks_started`, `checks_passed`, `fix_published`, `publication_failed` |
 | Повторный CI | `task_waiting_ci`, `ci_run_found` |
+| Оформление PR | `pull_request` со статусом `created`, `existing`, `skipped` или `error` |
 | Завершение | `task_completed`, `task_succeeded`, `task_failed`, `task_superseded` |
 
 При открытии потока сервер подписывается на уведомления PostgreSQL и читает

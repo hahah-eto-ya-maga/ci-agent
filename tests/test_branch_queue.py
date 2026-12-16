@@ -6,6 +6,7 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent"))
 
+from config import WorkerConfig
 from worker import process_task
 
 
@@ -16,7 +17,9 @@ class BranchTests(unittest.TestCase):
         self.db = Mock()
         self.loader = Mock()
         self.loader.logs_path.return_value = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.head = self.loader.github.branch_head
+        self.github = Mock()
+        self.head = self.github.branch_head
+        self.config = WorkerConfig('model', 'test-key')
         self.head.return_value = self.task["commit_sha"]
         self.client = Mock()
         self.ask = self.client.chat.completions.create
@@ -25,14 +28,15 @@ class BranchTests(unittest.TestCase):
         self.enterContext(patch("worker.task_logging"))
 
     def execute(self):
-        process_task(self.task, self.db, self.client, "model", self.loader)
+        process_task(self.task, self.db, self.client, self.config, self.loader, self.github)
 
     def test_push_releases_worker_without_finishing_task(self):
         fix = Mock(branch="ci-agent/fix-14-2", sha="b" * 40, url="https://example.org")
-        with patch("worker.os") as env, \
-                patch("worker.publish_fix", return_value=fix):
-            env.getenv.side_effect = {"PUBLISH_REPOSITORY": "owner/repo", "PUBLISH_FILES": "calc.py"}.get
+        self.config = WorkerConfig("model", "test-key", publish_repository="owner/repo",
+                                   publish_files=frozenset({"calc.py"}))
+        with patch("worker.publish_fix", return_value=fix) as publish:
             self.execute()
+        self.assertIs(publish.call_args.args[0], self.github)
         self.db.finish_task.assert_not_called()
         self.db.wait_for_ci.assert_called_once_with(
             self.task, fix.branch, fix.sha, f"done\n\n{fix.branch} · {fix.url}")

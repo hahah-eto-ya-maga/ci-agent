@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent"))
 from poll_actions import check_pending_fixes, deliver, trusted_failure
-from services.github_client import GitHubClient, GitHubError
+from github.client import GitHubClient, GitHubError
 
 
 class PollTests(unittest.TestCase):
@@ -40,14 +40,66 @@ class FixTests(unittest.TestCase):
     def setUp(self):
         self.github = Mock()
         self.db = Mock()
-        self.task = dict(id=7, run_id=14, fix_branch="ci-agent/fix-14-2",
-                         fix_commit_sha="b" * 40, fix_run_id=None)
+        self.task = dict(id=7, run_id=14, run_attempt=2, repository="owner/repo",
+                         branch="feature", commit_sha="a" * 40, fix_branch="ci-agent/fix-14-2",
+                         fix_commit_sha="b" * 40, fix_run_id=None, pr_failures=0)
         self.db.pending_fixes.return_value = [self.task]
         self.run = dict(id=88, workflow_id=99, head_branch=self.task["fix_branch"],
                         head_sha="b" * 40, status="completed", conclusion="success", event="push")
 
     def poll(self):
         check_pending_fixes(self.github, self.db, "owner/repo")
+
+    def poll_pr(self):
+        self.github.find_fix_run.return_value = self.run
+        check_pending_fixes(self.github, self.db, "owner/repo", draft_pr=True)
+
+    def test_draft_targets_original_branch_after_success(self):
+        self.github.find_pull_request.return_value = None
+        self.github.branch_head.side_effect = ["a" * 40, "b" * 40]
+        self.github.create_pull_request.return_value = {"html_url": "https://github.com/owner/repo/pull/1"}
+        self.poll_pr()
+        args = self.github.create_pull_request.call_args.kwargs
+        self.assertTrue(args["draft"])
+        self.assertEqual((args["head"], args["base"]), ("ci-agent/fix-14-2", "feature"))
+        self.assertIn("/runs/14/attempts/2", args["body"])
+        self.assertIn("/runs/88", args["body"])
+        self.assertEqual(self.db.record_ci_run.call_args.kwargs["pr"]["status"], "created")
+
+    def test_no_pr_until_success(self):
+        for status, conclusion in [("in_progress", None), ("completed", "failure"),
+                                   ("completed", "cancelled"), ("completed", "skipped")]:
+            self.run.update(status=status, conclusion=conclusion)
+            self.poll_pr()
+        self.github.find_pull_request.assert_not_called()
+        self.github.create_pull_request.assert_not_called()
+
+    def test_stale_branches_skip_pr(self):
+        self.github.find_pull_request.return_value = None
+        for heads in [["c" * 40], ["a" * 40, "d" * 40]]:
+            self.github.branch_head.side_effect = heads
+            self.poll_pr()
+            self.assertEqual(self.db.record_ci_run.call_args.kwargs["pr"]["status"], "skipped")
+        self.github.create_pull_request.assert_not_called()
+
+    def test_recover_after_lost_create_response(self):
+        self.github.find_pull_request.side_effect = [None, {"html_url": "https://github.com/owner/repo/pull/1"}]
+        self.github.branch_head.side_effect = ["a" * 40, "b" * 40]
+        self.github.create_pull_request.side_effect = GitHubError("timeout")
+        with self.assertLogs(level="WARNING"):
+            self.poll_pr()
+        self.assertEqual(self.db.record_ci_run.call_args.kwargs["pr"]["status"], "error")
+        self.poll_pr()
+        self.github.create_pull_request.assert_called_once()
+        self.assertEqual(self.db.record_ci_run.call_args.kwargs["pr"]["status"], "existing")
+
+    def test_pr_errors_retry_twice_then_keep_successful_ci(self):
+        self.github.find_pull_request.side_effect = GitHubError("timeout")
+        for failures, expected in enumerate([None, None, "success"]):
+            self.task["pr_failures"] = failures
+            with self.assertLogs(level="WARNING"):
+                self.poll_pr()
+            self.db.record_ci_run.assert_called_with(self.task, 88, expected, pr={"status": "error"})
 
     def test_find_only_original_workflow(self):
         github = GitHubClient()

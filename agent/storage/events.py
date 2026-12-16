@@ -1,8 +1,8 @@
 import logging
 
-from models.Task import Task
-from services.database import Database, DatabaseError, DatabaseTimeout
-from services.task_logging import SecretFormatter
+from models.task import Task
+from storage.database import Database, DatabaseError, DatabaseTimeout
+from storage.task_logging import SecretFormatter
 
 
 class EventEmitter:

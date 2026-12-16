@@ -9,8 +9,9 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent"))
 
-from services.repository_loader import RepositoryLoader, RepositoryLoadError, ci_error_excerpt
-from services.github_client import GitHubClient, GitHubError
+from config import WorkerConfig
+from workspace.loader import RepositoryLoader, RepositoryLoadError, ci_error_excerpt
+from github.client import GitHubClient, GitHubError
 
 
 class DiagnosticTests(unittest.TestCase):
@@ -53,7 +54,7 @@ class RepositoryLoaderTests(unittest.TestCase):
             ]
             return original_run(command, **kwargs)
 
-        mock = patch("services.github_client.subprocess.run", side_effect=local_remote)
+        mock = patch("github.client.subprocess.run", side_effect=local_remote)
         mock.start()
         self.addCleanup(mock.stop)
 
@@ -132,7 +133,7 @@ class RepositoryLoaderTests(unittest.TestCase):
         loader.prepare.side_effect = RepositoryLoadError("Download failed")
         with patch("worker.AgentSession") as session, redirect_stdout(io.StringIO()):
             with self.assertRaises(KeyboardInterrupt):
-                worker_loop(db, Mock(), "test", loader)
+                worker_loop(db, Mock(), WorkerConfig("test", "test-key"), loader, self.github)
         session.assert_not_called()
         db.finish_task.assert_called_once_with(task, "failed", error="RepositoryLoadError")
         paths = list((self.root / "repos/owner/repo/logs/task-42").glob("*.log"))
@@ -148,7 +149,7 @@ class RepositoryLoaderTests(unittest.TestCase):
         config = (self.root / "repos/owner/repo/cache.git/config").read_text()
         self.assertNotIn("test-secret", config)
         self.assertNotIn("Authorization", config)
-        with patch("services.github_client.subprocess.run") as run:
+        with patch("github.client.subprocess.run") as run:
             run.return_value.returncode = 0
             github.fetch_commit("owner/repo", self.first, workspace.parent.parent / "cache.git")
         self.assertNotIn("test-secret", str(run.call_args.args))
@@ -171,7 +172,7 @@ class RepositoryLoaderTests(unittest.TestCase):
         with patch.object(self.github, "get_workflow_logs", return_value="CI failed") as get_logs, \
                 patch("worker.AgentSession") as session, redirect_stdout(io.StringIO()):
             with self.assertRaises(KeyboardInterrupt):
-                worker_loop(db, Mock(), "test", self.loader)
+                worker_loop(db, Mock(), WorkerConfig("test", "test-key"), self.loader, self.github)
         get_logs.assert_called_once_with("owner/repo", 123, 2)
         self.assertEqual((workspace / "ci.log").read_text(), "CI failed")
         session.return_value.submit.assert_called_once()
@@ -191,7 +192,7 @@ class RepositoryLoaderTests(unittest.TestCase):
         with patch.object(self.github, "get_workflow_logs", side_effect=GitHubError("CI logs unavailable")), \
                 patch("worker.AgentSession") as session, redirect_stdout(io.StringIO()):
             with self.assertRaises(KeyboardInterrupt):
-                worker_loop(db, Mock(), "test", self.loader)
+                worker_loop(db, Mock(), WorkerConfig("test", "test-key"), self.loader, self.github)
         session.assert_not_called()
         paths = list(self.loader.logs_path("owner/repo", 42).glob("*.log"))
         self.assertIn("CI logs unavailable", paths[0].read_text(encoding="utf-8"))

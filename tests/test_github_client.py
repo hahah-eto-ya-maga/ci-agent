@@ -12,7 +12,7 @@ import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent"))
 
-from services.github_client import GitHubClient, GitHubError
+from github.client import GitHubClient, GitHubError
 
 
 def response(status, content=b"", headers=None):
@@ -41,7 +41,7 @@ class GitHubClientTests(unittest.TestCase):
             logs.writestr("job/step.txt", "AssertionError: test failed")
         redirect = response(302, headers={"Location": "https://logs.example/archive.zip"})
         with patch.object(self.client.session, "request", return_value=redirect) as api:
-            with patch("services.github_client.requests.get", return_value=response(200, archive.getvalue())) as download:
+            with patch("github.client.requests.get", return_value=response(200, archive.getvalue())) as download:
                 text = self.client.get_workflow_logs("owner/repo", 42, 2)
         self.assertIn("AssertionError: test failed", text)
         self.assertIn("=== job/step.txt ===", text)
@@ -61,9 +61,18 @@ class GitHubClientTests(unittest.TestCase):
     def test_invalid_archive_is_reported(self):
         redirect = response(302, headers={"Location": "https://logs.example/archive.zip"})
         with patch.object(self.client.session, "request", return_value=redirect):
-            with patch("services.github_client.requests.get", return_value=response(200, b"not zip")):
+            with patch("github.client.requests.get", return_value=response(200, b"not zip")):
                 with self.assertRaises(GitHubError):
                     self.client.get_workflow_logs("owner/repo", 42, 1)
+
+    def test_find_closed_pr_and_ignore_same_named_fork(self):
+        def pull(repo):
+            return {"head": {"ref": "fix", "repo": {"full_name": repo}},
+                    "base": {"ref": "main"}, "state": "closed"}
+        results = [pull("fork/repo"), pull("owner/repo")]
+        with patch.object(self.client.session, "request", return_value=response(200, json.dumps(results).encode())) as api:
+            self.assertEqual(self.client.find_pull_request("owner/repo", "fix", "main"), results[1])
+        self.assertEqual(api.call_args.kwargs["params"], {"head": "owner:fix", "base": "main", "state": "all"})
 
     def test_creates_draft_pr_with_explicit_branches(self):
         result = {"number": 1, "html_url": "https://github.com/owner/repo/pull/1"}
@@ -83,7 +92,7 @@ class GitHubClientTests(unittest.TestCase):
         api.assert_not_called()
 
     def test_fetch_timeout_is_reported(self):
-        with patch("services.github_client.subprocess.run", side_effect=subprocess.TimeoutExpired("git", 120)):
+        with patch("github.client.subprocess.run", side_effect=subprocess.TimeoutExpired("git", 120)):
             with self.assertRaises(GitHubError):
                 self.client.fetch_commit("owner/repo", "a" * 40, Path("cache.git"))
 
@@ -92,7 +101,7 @@ class GitHubClientTests(unittest.TestCase):
 
         credentials = base64.b64encode(b"x-access-token:test-secret").decode()
         result = SimpleNamespace(returncode=1, stderr=f"failure test-secret {credentials}")
-        with patch("services.github_client.subprocess.run", return_value=result):
+        with patch("github.client.subprocess.run", return_value=result):
             with self.assertRaises(GitHubError) as error:
                 self.client.fetch_commit("owner/repo", "a" * 40, Path("cache.git"))
         self.assertNotIn("test-secret", str(error.exception))

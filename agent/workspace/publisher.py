@@ -1,13 +1,14 @@
 import re
 import subprocess
 import sys
+from collections.abc import Set
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from core.tools.shell import command_env
-from models.Task import Task
-from services.github_client import GitHubClient
+from models.task import Task
+from github.client import GitHubClient
 
 
 class PublicationError(Exception):
@@ -36,7 +37,7 @@ def run_checks(directory: Path) -> int:
     return int(counts[-1])
 
 
-def publish_fix(github: GitHubClient, task: Task, workspace: Path, allowed: set[str],
+def publish_fix(github: GitHubClient, task: Task, workspace: Path, allowed: Set[str],
                 check_head, emit) -> PublishedFix:
     repo, base = task["repository"], task["commit_sha"]
     branch = f"ci-agent/fix-{task['run_id']}-{task['run_attempt']}"

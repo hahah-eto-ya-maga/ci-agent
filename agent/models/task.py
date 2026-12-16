@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Literal, TypedDict
+from typing import Literal, NotRequired, TypedDict
 
 TaskStatus = Literal["queued", "running", "waiting_ci", "completed", "succeeded", "failed", "superseded"]
 
@@ -21,3 +21,22 @@ class Task(TypedDict):
     created_at: datetime
     started_at: datetime | None
     finished_at: datetime | None
+
+
+class PendingFix(TypedDict):
+    id: int
+    repository: str
+    run_id: int
+    run_attempt: int
+    branch: str | None
+    commit_sha: str
+    fix_branch: str
+    fix_commit_sha: str
+    fix_run_id: int | None
+    pr_failures: int
+
+
+class PullRequestResult(TypedDict):
+    status: Literal["created", "existing", "skipped", "error"]
+    url: NotRequired[str]
+    reason: NotRequired[str]

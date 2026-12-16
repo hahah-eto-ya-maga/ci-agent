@@ -1,15 +1,16 @@
-"""Локальная доставка событий Actions, когда у сервера нет публичного URL."""
+"""Опрос GitHub Actions для новых падений и опубликованных исправлений."""
 import hashlib
 import hmac
 import json
 import logging
-import os
 import time
 
 import requests
 
-from services.database import Database, DatabaseError, DatabaseTimeout
-from services.github_client import GitHubClient, GitHubError
+from config import PollerConfig
+from github.client import GitHubClient, GitHubError
+from github.pull_request import ensure_fix_pr, should_retry_pr
+from storage.database import Database, DatabaseError, DatabaseTimeout
 
 
 def trusted_failure(run: dict, repository: str, actor: str) -> bool:
@@ -45,7 +46,7 @@ def deliver(repository: str, run: dict, secret: bytes):
                  result["status"], result.get("task_id"))
 
 
-def check_pending_fixes(github: GitHubClient, db: Database, repository: str):
+def check_pending_fixes(github: GitHubClient, db: Database, repository: str, *, draft_pr: bool = False):
     for task in db.pending_fixes(repository):
         try:
             run_id = task["fix_run_id"]
@@ -54,10 +55,20 @@ def check_pending_fixes(github: GitHubClient, db: Database, repository: str):
                                           task["fix_commit_sha"])
             else:
                 run = github.get_workflow_run(repository, run_id)
-            if not run or run["head_sha"] != task["fix_commit_sha"] or run["head_branch"] != task["fix_branch"]:
+            if (not run or run["head_sha"] != task["fix_commit_sha"]
+                    or run["head_branch"] != task["fix_branch"]):
                 continue
             conclusion = run["conclusion"] if run["status"] == "completed" else None
-            if run_id is None or conclusion:
+            if draft_pr and conclusion == "success":
+                try:
+                    pr = ensure_fix_pr(github, task, run["id"])
+                except (GitHubError, KeyError, ValueError) as error:
+                    logging.warning("PR failed for task %s: %s", task["id"], error)
+                    pr = {"status": "error"}
+                retry = should_retry_pr(pr, task["pr_failures"])
+                db.record_ci_run(task, run["id"], None if retry else conclusion, pr=pr)
+                logging.info("task=%s PR=%s", task["id"], pr)
+            elif run_id is None or conclusion:
                 db.record_ci_run(task, run["id"], conclusion)
                 logging.info("task=%s fix_run=%s CI=%s", task["id"], run["id"], conclusion or run["status"])
         except (GitHubError, ValueError, KeyError, DatabaseError, DatabaseTimeout) as error:
@@ -66,15 +77,12 @@ def check_pending_fixes(github: GitHubClient, db: Database, repository: str):
 
 def main():
     logging.basicConfig(level=logging.INFO)
-    repository = os.environ["POLL_REPOSITORY"].lower()
-    actor = os.environ["POLL_ACTOR"].lower()
-    secret = os.environ["GITHUB_WEBHOOK_SECRET"].encode()
-    if not repository or not actor or not secret or not os.environ["GITHUB_TOKEN"]:
-        raise SystemExit("Set POLL_REPOSITORY, POLL_ACTOR, GITHUB_TOKEN and GITHUB_WEBHOOK_SECRET")
-    github = GitHubClient(token=os.environ["GITHUB_TOKEN"])
+    config = PollerConfig.from_env()
+    repository = config.repository
+    github = GitHubClient(token=config.github_token)
     db = Database()
     seen = set()
-    logging.info("Tracking %s for %s", repository, actor)
+    logging.info("Tracking %s for %s", repository, config.actor)
     try:
         while True:
             try:
@@ -82,13 +90,13 @@ def main():
                 seen.intersection_update((r["id"], r["run_attempt"]) for r in runs)
                 for run in reversed(runs):
                     key = (run["id"], run["run_attempt"])
-                    if key not in seen and trusted_failure(run, repository, actor):
-                        deliver(repository, run, secret)
+                    if key not in seen and trusted_failure(run, repository, config.actor):
+                        deliver(repository, run, config.secret)
                         seen.add(key)
             except (GitHubError, requests.RequestException, ValueError, KeyError) as error:
                 logging.warning("Actions poll failed: %s", error)
             try:
-                check_pending_fixes(github, db, repository)
+                check_pending_fixes(github, db, repository, draft_pr=config.draft_pr)
             except (DatabaseError, DatabaseTimeout) as error:
                 logging.warning("Cannot load pending fixes: %s", error)
             time.sleep(30)

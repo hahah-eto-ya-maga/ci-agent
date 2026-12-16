@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "agent"))
-from services.database import Database as WorkerDatabase
+from storage.database import Database as WorkerDatabase
 from server.database import Database as ServerDatabase
 
 
@@ -15,6 +15,25 @@ class QueueTests(unittest.TestCase):
         self.addCleanup(self.server.pool.close)
         self.worker = WorkerDatabase()
         self.addCleanup(self.worker.close)
+
+    def test_pr_events_and_completion_are_persisted_atomically(self):
+        task_id = self.server.enqueue_task(repository="test/repo", run_id=3, run_attempt=1,
+                                           commit_sha="a" * 40, branch="main")
+        task = self.worker.claim_next_task()
+        self.worker.wait_for_ci(task, "ci-agent/fix-3-1", "b" * 40, "fixed")
+        for failures in range(3):
+            pending, = self.worker.pending_fixes("test/repo")
+            self.assertEqual(pending["pr_failures"], failures)
+            self.worker.record_ci_run(pending, 103, None, pr={"status": "error"})
+        pending, = self.worker.pending_fixes("test/repo")
+        self.assertEqual(pending["pr_failures"], 3)
+        self.worker.record_ci_run(pending, 103, "success", pr={"status": "existing", "url": "test"})
+        self.worker.record_ci_run(pending, 103, "success", pr={"status": "error"})
+        page = self.server.event_page(task_id, 0)
+        self.assertEqual(page["task"]["status"], "succeeded")
+        kinds = [event["event_type"] for event in page["events"]]
+        self.assertEqual(kinds.count("pull_request"), 4)
+        self.assertEqual(kinds[-1], "task_succeeded")
 
     def test_delivery_to_ci_result(self):
         for run_id, conclusion, expected in [(1, "success", "succeeded"), (2, "failure", "failed")]:

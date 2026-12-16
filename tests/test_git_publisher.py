@@ -6,8 +6,8 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent"))
-from services.github_client import GitHubClient, GitHubError
-from services.git_publisher import PublicationError, publish_fix, run_checks
+from github.client import GitHubClient, GitHubError
+from workspace.publisher import PublicationError, publish_fix, run_checks
 
 
 class PublisherTests(unittest.TestCase):

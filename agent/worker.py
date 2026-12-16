@@ -1,16 +1,17 @@
 import logging
-import os
 import time
 
 from openai import OpenAI
 
+from config import WorkerConfig
 from core.session import AgentSession
-from models.Task import Task
-from services.database import Database, DatabaseError, DatabaseTimeout
-from services.events import EventEmitter
-from services.git_publisher import PublicationError, PublishedFix, publish_fix
-from services.repository_loader import RepositoryLoader
-from services.task_logging import task_logging
+from github.client import GitHubClient
+from models.task import Task
+from storage.database import Database, DatabaseError, DatabaseTimeout
+from storage.events import EventEmitter
+from workspace.publisher import PublicationError, PublishedFix, publish_fix
+from workspace.loader import RepositoryLoader
+from storage.task_logging import task_logging
 
 
 logger = logging.getLogger(__name__)
@@ -21,14 +22,14 @@ class Superseded(Exception):
 
 
 def run_task(
-    task: Task, db: Database, client: OpenAI, model: str,
-    loader: RepositoryLoader, task_logger: logging.Logger,
+    task: Task, db: Database, client: OpenAI, config: WorkerConfig,
+    loader: RepositoryLoader, github: GitHubClient, task_logger: logging.Logger,
 ) -> tuple[str, PublishedFix | None]:
     branch = task.get("branch")
     last_checked = None
 
     def check_head():
-        if branch and loader.github.branch_head(task["repository"], branch) != task["commit_sha"]:
+        if branch and github.branch_head(task["repository"], branch) != task["commit_sha"]:
             raise Superseded
 
     def check_active():
@@ -48,11 +49,11 @@ def run_task(
     emit("workspace_ready")
     task_logger.info("Код и логи CI подготовлены: %s", workspace)
     session = AgentSession(
-        client=client, model=model, workdir=workspace, logger=task_logger,
+        client=client, model=config.model, workdir=workspace, logger=task_logger,
         check_active=check_active, emit=emit,
     )
-    publish = task["repository"].lower() == os.getenv("PUBLISH_REPOSITORY", "").strip().lower()
-    files = {path.strip() for path in os.getenv("PUBLISH_FILES", "").split(",") if path.strip()}
+    publish = task["repository"].lower() == config.publish_repository
+    files = config.publish_files
     scope = f" Менять можно только {', '.join(sorted(files))}." if publish else ""
     result = session.submit(
         f"Исправь падение CI в {task['repository']}. "
@@ -63,7 +64,7 @@ def run_task(
     published = None
     if publish:
         try:
-            published = publish_fix(loader.github, task, workspace, files, check_head, emit)
+            published = publish_fix(github, task, workspace, files, check_head, emit)
         except PublicationError as exc:
             emit("publication_failed", reason=str(exc))
             raise
@@ -73,7 +74,10 @@ def run_task(
     return result, published
 
 
-def process_task(task: Task, db: Database, client: OpenAI, model: str, loader: RepositoryLoader):
+def process_task(
+    task: Task, db: Database, client: OpenAI, config: WorkerConfig,
+    loader: RepositoryLoader, github: GitHubClient,
+):
     try:
         log_dir = loader.logs_path(task["repository"], task["id"])
         with task_logging(log_dir, attempt=task.get("attempts", 1)) as task_logger:
@@ -83,7 +87,7 @@ def process_task(task: Task, db: Database, client: OpenAI, model: str, loader: R
                 task.get("run_id"), task.get("run_attempt"),
             )
             try:
-                result, published = run_task(task, db, client, model, loader, task_logger)
+                result, published = run_task(task, db, client, config, loader, github, task_logger)
             except Superseded:
                 task_logger.info("Задание %s устарело", task["id"])
                 raise
@@ -106,8 +110,8 @@ def process_task(task: Task, db: Database, client: OpenAI, model: str, loader: R
 
 
 def worker_loop(
-    db: Database, client: OpenAI, model: str,
-    loader: RepositoryLoader,
+    db: Database, client: OpenAI, config: WorkerConfig,
+    loader: RepositoryLoader, github: GitHubClient,
 ):
     while True:
         try:
@@ -115,7 +119,7 @@ def worker_loop(
             if task is None:
                 time.sleep(2)
                 continue
-            process_task(task, db, client, model, loader)
+            process_task(task, db, client, config, loader, github)
         except (DatabaseError, DatabaseTimeout) as error:
             logger.error("Ошибка PostgreSQL: %s", error)
             time.sleep(5)

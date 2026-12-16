@@ -10,7 +10,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent"))
 
 from core.session import AgentSession
-from services.task_logging import task_logging
+from storage.task_logging import task_logging
 
 
 class TaskLoggingTests(unittest.TestCase):
