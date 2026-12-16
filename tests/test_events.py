@@ -7,6 +7,8 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent"))
 
 from core.session import AgentSession
+from workspace import Workspace
+from workspace.backends.local import LocalBackend
 from storage.events import EventEmitter
 from server.app import app, db
 
@@ -25,7 +27,7 @@ class EventTests(unittest.TestCase):
         client = Mock()
         client.chat.completions.create.side_effect = lambda **kw: NS(choices=[NS(message=next(replies))])
         events = []
-        session = AgentSession(client, "test", Path.cwd(),
+        session = AgentSession(client, "test", Workspace(LocalBackend(Path.cwd())),
                                emit=lambda kind, **data: events.append((kind, data)))
         session.register_hook("PreToolUse", lambda name, args: "deny" if name == "write_file" else None)
         with patch.object(session, "_run_tool", side_effect=["private", "Код завершения: 1"]):

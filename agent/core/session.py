@@ -4,17 +4,16 @@ import logging
 import time
 from collections.abc import Callable
 from functools import partial
-from pathlib import Path
 from typing import Any, Literal
 
 from openai import OpenAI
 
 from core.hooks.logging import log_tool_call, log_tool_result
 from core.hooks.permissions import permission_hook
-from core.paths import parse_protected_paths
 from core.tools.definitions import TOOLS
 from core.tools.files import run_edit, run_glob, run_read, run_write
 from core.tools.shell import run_bash
+from workspace import Workspace
 
 
 HookEvent = Literal["UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"]
@@ -30,18 +29,16 @@ TOOL_HANDLERS = {
 
 class AgentSession:
     def __init__(
-        self, client: OpenAI, model: str, workdir: Path,
+        self, client: OpenAI, model: str, workspace: Workspace,
         logger: logging.Logger | None = None,
         check_active: Callable[[], None] | None = None,
         emit: Callable[..., None] | None = None,
-        protected_paths: tuple[str, ...] | None = None,
     ):
         self.client = client
         self.check_active = check_active
         self.emit = emit or (lambda *args, **kwargs: None)
         self.model = model
-        self.workdir = workdir.resolve()
-        self.protected_paths = protected_paths or parse_protected_paths()
+        self.workspace = workspace
         self.messages: list[dict] = []
         self.logger = logger if logger is not None else logging.getLogger(__name__)
         self.hooks: dict[HookEvent, list[Callable[..., str | None]]] = {
@@ -50,7 +47,7 @@ class AgentSession:
             "PostToolUse": [],
             "Stop": [],
         }
-        self.register_hook("PreToolUse", partial(permission_hook, self.workdir, self.protected_paths))
+        self.register_hook("PreToolUse", partial(permission_hook, self.workspace))
         self.register_hook("PreToolUse", partial(log_tool_call, self.logger))
         self.register_hook("PostToolUse", partial(log_tool_result, self.logger))
 
@@ -73,17 +70,17 @@ class AgentSession:
         return self._run_query()
 
     def _run_tool(self, name: str, arguments: dict) -> str:
-        return TOOL_HANDLERS[name](self.workdir, **arguments)
+        return TOOL_HANDLERS[name](self.workspace, **arguments)
 
     def _run_query(self) -> str:
         api_messages = [{
             "role": "system",
             "content": (
-                f"You are a coding agent at {self.workdir}. "
+                f"You are a coding agent at {self.workspace.working_dir}. "
                 "Use bash for inspection and tests only. Use edit_file or write_file for changes. "
                 "Only tracked files can be published. Protected names apply at any depth, "
                 "multi-part paths are relative to the repository root. Do not modify: "
-                + ", ".join(self.protected_paths)
+                + ", ".join(self.workspace.protected_paths)
             ),
         }] + self.messages
         while True:
@@ -135,7 +132,7 @@ class AgentSession:
                         raise TypeError("expected object")
                     if tool_name not in TOOL_HANDLERS:
                         raise ValueError(f"Unknown tool: {tool_name}")
-                    inspect.signature(TOOL_HANDLERS[tool_name]).bind(self.workdir, **args)
+                    inspect.signature(TOOL_HANDLERS[tool_name]).bind(self.workspace, **args)
                     # callback(name, args); строка запрещает выполнение инструмента.
                     blocked = self.trigger_hooks("PreToolUse", tool_name, args)
                     if blocked is not None:

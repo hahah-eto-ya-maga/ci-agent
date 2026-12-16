@@ -10,6 +10,8 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent"))
 
 from core.session import AgentSession
+from workspace import Workspace
+from workspace.backends.local import LocalBackend
 from storage.task_logging import task_logging
 
 
@@ -29,7 +31,7 @@ class TaskLoggingTests(unittest.TestCase):
                 choices=[NS(message=next(replies))],
             ))))
             with task_logging(root / "logs", attempt=2) as logger:
-                session = AgentSession(client, "test", root, logger=logger)
+                session = AgentSession(client, "test", Workspace(LocalBackend(root)), logger=logger)
                 self.assertEqual(session.submit("Проверь файл"), "Итоговый ответ")
             paths = list((root / "logs").glob("attempt-2_*.log"))
             self.assertEqual(len(paths), 1)
