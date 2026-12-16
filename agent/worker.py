@@ -51,20 +51,19 @@ def run_task(
     session = AgentSession(
         client=client, model=config.model, workdir=workspace, logger=task_logger,
         check_active=check_active, emit=emit,
+        protected_paths=config.protected_paths,
     )
     publish = task["repository"].lower() == config.publish_repository
-    files = config.publish_files
-    scope = f" Менять можно только {', '.join(sorted(files))}." if publish else ""
     result = session.submit(
         f"Исправь падение CI в {task['repository']}. "
         f"Код находится в {workspace}. Логи находятся в ci.log. "
-        "Найди причину, исправь код и запусти проверки. Не делай commit или push." + scope
+        "Найди причину, исправь код и запусти проверки. Не делай commit или push."
     )
     check_head()
     published = None
     if publish:
         try:
-            published = publish_fix(github, task, workspace, files, check_head, emit)
+            published = publish_fix(github, task, workspace, config.protected_paths, check_head, emit)
         except PublicationError as exc:
             emit("publication_failed", reason=str(exc))
             raise

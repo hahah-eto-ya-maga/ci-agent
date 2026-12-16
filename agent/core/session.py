@@ -11,6 +11,7 @@ from openai import OpenAI
 
 from core.hooks.logging import log_tool_call, log_tool_result
 from core.hooks.permissions import permission_hook
+from core.paths import parse_protected_paths
 from core.tools.definitions import TOOLS
 from core.tools.files import run_edit, run_glob, run_read, run_write
 from core.tools.shell import run_bash
@@ -33,12 +34,14 @@ class AgentSession:
         logger: logging.Logger | None = None,
         check_active: Callable[[], None] | None = None,
         emit: Callable[..., None] | None = None,
+        protected_paths: tuple[str, ...] | None = None,
     ):
         self.client = client
         self.check_active = check_active
         self.emit = emit or (lambda *args, **kwargs: None)
         self.model = model
         self.workdir = workdir.resolve()
+        self.protected_paths = protected_paths or parse_protected_paths()
         self.messages: list[dict] = []
         self.logger = logger if logger is not None else logging.getLogger(__name__)
         self.hooks: dict[HookEvent, list[Callable[..., str | None]]] = {
@@ -47,7 +50,7 @@ class AgentSession:
             "PostToolUse": [],
             "Stop": [],
         }
-        self.register_hook("PreToolUse", permission_hook)
+        self.register_hook("PreToolUse", partial(permission_hook, self.workdir, self.protected_paths))
         self.register_hook("PreToolUse", partial(log_tool_call, self.logger))
         self.register_hook("PostToolUse", partial(log_tool_result, self.logger))
 
@@ -76,7 +79,11 @@ class AgentSession:
         api_messages = [{
             "role": "system",
             "content": (
-                f"You are a coding agent at {self.workdir}. Use tools to solve tasks."
+                f"You are a coding agent at {self.workdir}. "
+                "Use bash for inspection and tests only. Use edit_file or write_file for changes. "
+                "Only tracked files can be published. Protected names apply at any depth, "
+                "multi-part paths are relative to the repository root. Do not modify: "
+                + ", ".join(self.protected_paths)
             ),
         }] + self.messages
         while True:

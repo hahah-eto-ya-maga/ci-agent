@@ -15,10 +15,10 @@ class ConfigTests(unittest.TestCase):
 
     def test_worker_settings_without_poller(self):
         self.env.update(MODEL_ID="model", OPENAI_API_KEY="private-key",
-                        PUBLISH_REPOSITORY=" Owner/Repo ", PUBLISH_FILES="a.py, b.py,,a.py")
+                        PUBLISH_REPOSITORY=" Owner/Repo ", PROTECTED_PATHS="a.py, tests/,,a.py")
         config = WorkerConfig.from_env()
         self.assertEqual(config.publish_repository, "owner/repo")
-        self.assertEqual(config.publish_files, {"a.py", "b.py"})
+        self.assertEqual(config.protected_paths, (".git", "ci.log", "a.py", "tests"))
         self.assertNotIn("private-key", repr(config))
 
     def test_poller_does_not_need_model_settings(self):

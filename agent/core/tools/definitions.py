@@ -3,7 +3,7 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "bash",
-            "description": "Run a shell command.",
+            "description": "Inspect files or run tests with a read-only workspace. Use edit_file or write_file for changes.",
             "parameters": {
                 "type": "object",
                 "properties": {"command": {"type": "string"}},

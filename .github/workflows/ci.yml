@@ -99,7 +99,10 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - run: docker compose build agent server
+      - name: Build images and test workspace write restrictions
+        run: |
+          docker compose build agent server
+          docker compose run --rm --no-deps -T agent python - < tests/container/test_shell.py
         env:
           MODEL_ID: unused
           OPENAI_API_KEY: unused

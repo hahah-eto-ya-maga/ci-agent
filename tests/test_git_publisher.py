@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent"))
+from core.paths import parse_protected_paths
 from github.client import GitHubClient, GitHubError
 from workspace.publisher import PublicationError, publish_fix, run_checks
 
@@ -41,10 +42,11 @@ class PublisherTests(unittest.TestCase):
 
         self.enterContext(patch("subprocess.run", local))
 
-    def publish(self):
+    def publish(self, protected=""):
         task = dict(repository="test/repo", branch="main", commit_sha=self.base,
                     run_id=123, run_attempt=1)
-        return publish_fix(self.github, task, self.repo, {"calc.py"}, self.check_head, self.emit)
+        return publish_fix(self.github, task, self.repo, parse_protected_paths(protected),
+                           self.check_head, self.emit)
 
     def test_push_only_checked_snapshot(self):
         self.publish()
@@ -81,8 +83,13 @@ class PublisherTests(unittest.TestCase):
 
     def test_modified_tests_block_push(self):
         (self.repo / "test_calc.py").write_text("")
-        with self.assertRaises(PublicationError):
+        with self.assertRaisesRegex(PublicationError, "test_calc.py"):
             self.publish()
+        self.emit.assert_not_called()
+
+    def test_custom_rule_blocks_publication_before_checks(self):
+        with self.assertRaisesRegex(PublicationError, "calc.py"):
+            self.publish("calc.py")
         self.emit.assert_not_called()
 
     def test_stale_branch_blocks_push(self):

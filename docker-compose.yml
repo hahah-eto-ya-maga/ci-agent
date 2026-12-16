@@ -54,7 +54,7 @@ services:
       MODEL_ID: ${MODEL_ID:?Set MODEL_ID in .env}
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
       PUBLISH_REPOSITORY: ${PUBLISH_REPOSITORY:-}
-      PUBLISH_FILES: ${PUBLISH_FILES:-}
+      PROTECTED_PATHS: ${PROTECTED_PATHS:-}
       PGHOST: postgres
       PGPORT: "5432"
       PGDATABASE: ${POSTGRES_DB:-ci_agent}
