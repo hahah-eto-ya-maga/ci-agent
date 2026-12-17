@@ -1,5 +1,6 @@
 import logging
 import time
+from functools import partial
 
 from openai import OpenAI
 
@@ -13,6 +14,7 @@ from workspace.publisher import PublicationError, PublishedFix, publish_fix
 from workspace.loader import RepositoryLoader
 from workspace import Workspace
 from workspace.backends.local import LocalBackend
+from workspace.backends.docker import DockerBackend
 from storage.task_logging import task_logging
 
 
@@ -45,10 +47,12 @@ def run_task(
             last_checked = competing
 
     check_head()
-    emit = EventEmitter(db, task)
+    emit = EventEmitter(db, task, executor_token=config.executor_token)
     emit("workspace_preparing")
     checkout = loader.prepare(task, emit=emit)
-    with Workspace(LocalBackend(checkout), protected_paths=config.protected_paths) as workspace:
+    backend = (partial(DockerBackend, token=config.executor_token)
+               if config.workspace_backend == "docker" else LocalBackend)
+    with Workspace(backend(checkout), protected_paths=config.protected_paths) as workspace:
         emit("workspace_ready")
         task_logger.info("Код и логи CI подготовлены: %s", workspace.working_dir)
         session = AgentSession(
@@ -68,7 +72,7 @@ def run_task(
     if task["repository"].lower() == config.publish_repository:
         try:
             published = publish_fix(github, task, checkout, config.protected_paths, check_head, emit,
-                                    test_command=session.test_command)
+                                    test_command=session.test_command, backend=backend)
         except PublicationError as exc:
             emit("publication_failed", reason=str(exc))
             raise
@@ -84,7 +88,8 @@ def process_task(
 ):
     try:
         log_dir = loader.logs_path(task["repository"], task["id"])
-        with task_logging(log_dir, attempt=task.get("attempts", 1)) as task_logger:
+        with task_logging(log_dir, attempt=task.get("attempts", 1),
+                          executor_token=config.executor_token) as task_logger:
             task_logger.info(
                 "Начало задания %s: repository=%s commit=%s CI run=%s attempt=%s",
                 task["id"], task["repository"], task["commit_sha"],

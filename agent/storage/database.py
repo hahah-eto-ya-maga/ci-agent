@@ -4,6 +4,7 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool, PoolTimeout
 
 from models.task import PendingFix, PullRequestResult, Task, TaskStatus
+from service_secrets import read_secret
 
 DatabaseError = psycopg.Error
 DatabaseTimeout = PoolTimeout
@@ -15,6 +16,7 @@ class Database:
             min_size=1,
             max_size=3,
             kwargs= {
+                "password": read_secret("postgres_password", optional=True),
                 "connect_timeout": 5,
                 "row_factory": dict_row
             }

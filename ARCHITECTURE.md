@@ -62,7 +62,7 @@ flowchart TD
    вызывает инструменты и возвращает их результаты модели. До каждой записи
    [хук PreToolUse](agent/core/hooks/permissions.py) проверяет путь. Для оболочки
    [LocalBackend](agent/workspace/backends/local.py) ограничивает запись через Linux Landlock.
-   Команды выполняются в контейнере воркера. Допустим только доверенный код.
+   При включённом Executor команды выполняются в контейнере конкретной задачи.
 5. **Публикация.** Без автопубликации сессия завершается статусом `completed`.
    При включённой публикации [publisher.py](agent/workspace/publisher.py) проверяет
    изменения по тем же [правилам путей](agent/core/paths.py) и повторяет команду
@@ -87,10 +87,10 @@ flowchart TD
 Git-копией на диске воркера. В Docker она находится в томе `agent_repos`.
 
 ```text
-edit_file → Workspace.read_text  → LocalBackend.read_bytes
-          → Workspace.write_text → проверка пути → LocalBackend.write_bytes
-bash      → Workspace.run        → LocalBackend.run → setpriv → /bin/sh
-run_tests → Workspace.run        → LocalBackend.run → setpriv → /bin/sh
+edit_file → Workspace.read_text  → CheckoutFiles.read_bytes
+          → Workspace.write_text → проверка пути → CheckoutFiles.write_bytes
+bash, run_tests → Workspace.run → LocalBackend.run  → setpriv → /bin/sh
+                                → DockerBackend.run → Executor → Docker exec
 ```
 
 | Операция сессии | Метод рабочей среды |
@@ -103,7 +103,7 @@ run_tests → Workspace.run        → LocalBackend.run → setpriv → /bin/sh
 Инструменты отвечают за формат ответа модели, ограничение вывода и замену
 текста при редактировании. `Workspace` отвечает за UTF-8 и правила
 `PROTECTED_PATHS`. Перед записью он запрашивает у бэкенда путь относительно
-корня и проверяет его по общим правилам. `LocalBackend` проверяет границы
+корня и проверяет его по общим правилам. [CheckoutFiles](agent/workspace/backends/files.py) проверяет границы
 каталога и ссылки. Проверка записи работает и при прямом вызове `write_text`.
 
 [Контракты бэкендов](agent/workspace/backends/base.py) разделены по возможностям.
@@ -111,6 +111,22 @@ run_tests → Workspace.run        → LocalBackend.run → setpriv → /bin/sh
 `SupportsFilesystem` — файловые операции, `SupportsCommands` — запуск команд.
 При отсутствии нужной возможности инструмент возвращает ошибку.
 Файловые операции через командную оболочку не подменяются.
+
+### Контейнеры задач
+
+При `EXECUTOR_ENABLED=1` [DockerBackend](agent/workspace/backends/docker.py)
+отправляет относительный путь в томе через `POST /workspaces`. Внутренний
+[HTTP API](executor/app.py) требует токен. Оба процесса читают его из файла
+`/run/secrets/executor_token`, подключённого через Compose Secrets.
+[ContainerManager](executor/container_manager.py)
+проверяет формат пути, задаёт образ, монтирует только подкаталог задачи
+и возвращает случайный ID. Клиенту недоступны произвольные параметры Docker.
+
+Все вызовы `POST /workspaces/<id>/exec` одной сессии используют общий контейнер
+и отдельные процессы оболочки. Выйдя из `with Workspace(...)`, воркер вызывает
+`DELETE /workspaces/<id>`. Перед публикацией та же фабрика создаёт отдельную
+среду для снимка Git. Только Executor получает Docker-сокет. Контейнеры задач
+не подключены к сети Compose и не получают секреты воркера.
 
 При выходе из `with` воркер закрывает среду даже при ошибке сессии.
 Рабочая копия остаётся на диске. Загрузка кода и публикация через Git

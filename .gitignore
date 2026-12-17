@@ -1,4 +1,5 @@
 .env
+.secrets/
 .venv/
 *.egg-info/
 cli/build/

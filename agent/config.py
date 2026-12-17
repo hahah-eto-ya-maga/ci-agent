@@ -6,6 +6,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from core.paths import parse_protected_paths
+from service_secrets import read_secret
 
 
 def required(name: str) -> str:
@@ -23,19 +24,27 @@ def publish_repository() -> str:
 class WorkerConfig:
     model: str
     api_key: str = field(repr=False)
-    base_url: str | None = None
+    base_url: str | None = field(default=None, repr=False)
     github_token: str | None = field(default=None, repr=False)
     publish_repository: str = ""
     protected_paths: tuple[str, ...] = field(default_factory=parse_protected_paths)
+    workspace_backend: str = "local"
+    executor_token: str = field(default="", repr=False)
 
     @classmethod
     def from_env(cls):
         load_dotenv(Path(__file__).resolve().parents[1] / ".env")
+        enabled = os.getenv("EXECUTOR_ENABLED", "0")
+        if enabled not in ("0", "1"):
+            raise ValueError("EXECUTOR_ENABLED должен быть 0 или 1")
+        backend = "docker" if enabled == "1" else "local"
         return cls(
+            workspace_backend=backend,
+            executor_token=read_secret("executor_token") if backend == "docker" else "",
             model=required("MODEL_ID"),
-            api_key=required("OPENAI_API_KEY"),
-            base_url=os.getenv("OPENAI_BASE_URL"),
-            github_token=os.getenv("GITHUB_TOKEN"),
+            api_key=read_secret("openai_api_key"),
+            base_url=read_secret("openai_base_url", optional=True) or "https://api.openai.com/v1",
+            github_token=read_secret("github_token", optional=True),
             publish_repository=publish_repository(),
             protected_paths=parse_protected_paths(os.getenv("PROTECTED_PATHS", "")),
         )
@@ -55,7 +64,7 @@ class PollerConfig:
         return cls(
             repository=repository,
             actor=required("POLL_ACTOR").lower() if repository else "",
-            secret=required("GITHUB_WEBHOOK_SECRET").encode(),
-            github_token=required("GITHUB_TOKEN"),
+            secret=read_secret("github_webhook_secret").encode(),
+            github_token=read_secret("github_token"),
             draft_repository=publish_repository() if os.getenv("CREATE_DRAFT_PR", "").lower() == "true" else "",
         )

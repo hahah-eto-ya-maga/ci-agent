@@ -43,8 +43,8 @@ class EventTests(unittest.TestCase):
 
     def test_redact_before_truncating(self):
         database = Mock()
-        with patch("storage.task_logging.os") as env:
-            env.getenv.side_effect = lambda name: "masked" if name == "GITHUB_TOKEN" else None
+        with patch("storage.task_logging.read_secret") as env:
+            env.side_effect = lambda name, **_: "masked" if name == "github_token" else None
             emit = EventEmitter(database, {"id": 5})
             emit("tool_started", args={"command": "masked\x00" + "x" * 8000})
         value = database.add_event.call_args.args[2]["args"]["command"]
@@ -54,15 +54,15 @@ class EventTests(unittest.TestCase):
 
 class HistoryTests(unittest.TestCase):
     def setUp(self):
-        self.env = self.enterContext(patch("server.app.os"))
-        self.env.getenv.return_value = "test"
+        self.env = self.enterContext(patch("server.app.read_secret"))
+        self.env.return_value = "test"
         self.client = app.test_client()
         self.headers = {"Authorization": "Bearer test"}
         self.url = "/api/tasks/42/events"
 
     def test_private_by_default(self):
         self.assertEqual(self.client.get(self.url).status_code, 401)
-        self.env.getenv.return_value = ""
+        self.env.return_value = ""
         self.assertEqual(self.client.get("/api/tasks").status_code, 503)
 
     def test_missing_and_invalid(self):

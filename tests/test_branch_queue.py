@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
+from dataclasses import replace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent"))
 
@@ -59,6 +60,25 @@ class BranchTests(unittest.TestCase):
         self.execute()
         self.loader.prepare.assert_not_called()
         self.db.finish_task.assert_called_once_with(self.task, "superseded")
+
+    def test_executor_failure_never_falls_back_to_local(self):
+        self.config = replace(self.config, workspace_backend="docker", executor_token="test")
+        with patch("worker.DockerBackend", side_effect=OSError("unavailable")), \
+                patch("worker.LocalBackend") as local:
+            self.execute()
+        local.assert_not_called()
+        self.ask.assert_not_called()
+        self.db.finish_task.assert_called_once_with(self.task, "failed", error="OSError")
+
+    def test_docker_factory_passed_to_publisher(self):
+        self.config = replace(self.config, publish_repository="owner/repo",
+                              workspace_backend="docker", executor_token="test")
+        with patch("worker.DockerBackend") as docker, patch("worker.publish_fix") as publish:
+            docker.return_value.working_dir = "/workspace"
+            self.execute()
+            docker.return_value.close.assert_called_once()
+            publish.call_args.kwargs["backend"](Path("snapshot"))
+            docker.assert_called_with(Path("snapshot"), token="test")
 
     def test_late_webhook_for_old_commit_does_not_cancel_current_head(self):
         self.db.latest_competing_task.return_value = 43

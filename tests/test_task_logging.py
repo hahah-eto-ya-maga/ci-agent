@@ -58,7 +58,7 @@ class TaskLoggingTests(unittest.TestCase):
 
     def test_secrets_are_redacted_and_errors_are_saved(self):
         with tempfile.TemporaryDirectory() as temp, redirect_stdout(io.StringIO()) as console:
-            with patch.dict("os.environ", {"GITHUB_TOKEN": "fake-github-secret"}):
+            with patch("storage.task_logging.read_secret", return_value="fake-github-secret"):
                 with task_logging(Path(temp)) as logger:
                     try:
                         raise ValueError("failure fake-github-secret")

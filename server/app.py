@@ -1,19 +1,15 @@
 import hashlib
 import hmac
 import json
-import os
 import re
 from threading import BoundedSemaphore
-from pathlib import Path
 
-from dotenv import load_dotenv
 from flask import Flask, Response, request
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from server.database import Database, DatabaseError, PoolTimeout, RepositoryIgnored
+from service_secrets import read_secret
 
-
-load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
 app = Flask(__name__)
 db = Database()
@@ -33,9 +29,9 @@ def health():
 def authorize_api():
     if not request.path.startswith("/api/"):
         return
-    tokens = [os.getenv("CI_AGENT_ADMIN_TOKEN")]
+    tokens = [read_secret("ci_agent_admin_token", optional=True)]
     if request.method in ("GET", "HEAD"):
-        tokens.append(os.getenv("CI_AGENT_TOKEN"))
+        tokens.append(read_secret("ci_agent_token", optional=True))
     if not any(tokens):
         return {"error": "API disabled"}, 503
     header = request.headers.get("Authorization", "")
@@ -123,9 +119,9 @@ def events(task_id: int):
 
 @app.post("/webhook")
 def webhook():
-    secret = os.getenv("GITHUB_WEBHOOK_SECRET")
+    secret = read_secret("github_webhook_secret", optional=True)
     if not secret:
-        return {"error": "GITHUB_WEBHOOK_SECRET is not configured"}, 503
+        return {"error": "Webhook secret is not configured"}, 503
 
     signature = request.headers.get("X-Hub-Signature-256", "")
     expected = "sha256=" + hmac.new(

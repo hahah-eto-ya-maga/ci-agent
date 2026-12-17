@@ -8,10 +8,10 @@ from storage.task_logging import SecretFormatter
 class EventEmitter:
     """Записывает ограниченные по размеру события одного запуска."""
 
-    def __init__(self, db: Database, task: Task):
+    def __init__(self, db: Database, task: Task, *, executor_token: str = ""):
         self.db = db
         self.task = task
-        self.formatter = SecretFormatter()
+        self.formatter = SecretFormatter(executor_token)
 
     def _clean(self, value):
         if isinstance(value, dict):

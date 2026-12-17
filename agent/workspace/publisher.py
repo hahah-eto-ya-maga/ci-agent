@@ -22,9 +22,9 @@ class PublishedFix:
     url: str
 
 
-def run_checks(directory: Path, command: str) -> None:
+def run_checks(directory: Path, command: str, backend=LocalBackend) -> None:
     try:
-        with Workspace(LocalBackend(directory)) as workspace:
+        with Workspace(backend(directory)) as workspace:
             result = run_tests(workspace, command)
     except TimeoutError as exc:
         raise PublicationError("Тесты не завершились за 120 секунд") from exc
@@ -35,7 +35,7 @@ def run_checks(directory: Path, command: str) -> None:
 
 
 def publish_fix(github: GitHubClient, task: Task, workspace: Path, protected_paths: tuple[str, ...],
-                check_head, emit, *, test_command: str | None) -> PublishedFix:
+                check_head, emit, *, test_command: str | None, backend=LocalBackend) -> PublishedFix:
     if not test_command:
         raise PublicationError("После последней правки нет успешного запуска run_tests")
     repo, base = task["repository"], task["commit_sha"]
@@ -43,7 +43,8 @@ def publish_fix(github: GitHubClient, task: Task, workspace: Path, protected_pat
     if not task.get("branch") or task["branch"].startswith("ci-agent/fix-"):
         raise PublicationError("Нет подходящей исходной ветки")
 
-    with TemporaryDirectory() as tmp:
+    # Снимок должен находиться в том же томе, что и checkout.
+    with TemporaryDirectory(prefix="verify-", dir=workspace.parent) as tmp:
         root = Path(tmp)
 
         def git(*args):
@@ -70,7 +71,7 @@ def publish_fix(github: GitHubClient, task: Task, workspace: Path, protected_pat
         snapshot = root / "checks"
         git("checkout-index", "--all", "--prefix=checks/")
         emit("checks_started", command=test_command)
-        run_checks(snapshot, test_command)
+        run_checks(snapshot, test_command, backend)
         emit("checks_passed")
         sha = git("-c", "user.name=CI Agent", "-c", "user.email=ci-agent@users.noreply.github.com",
                   "commit-tree", tree, "-p", base, "-m", f"Fix CI failure in run {task['run_id']}").strip()
