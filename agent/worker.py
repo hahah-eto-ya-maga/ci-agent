@@ -69,7 +69,7 @@ def run_task(
         )
     check_head()
     published = None
-    if task["repository"].lower() == config.publish_repository:
+    if task.get("auto_publish", False):
         try:
             published = publish_fix(github, task, checkout, config.protected_paths, check_head, emit,
                                     test_command=session.test_command, backend=backend)

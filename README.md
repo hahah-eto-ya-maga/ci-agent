@@ -57,18 +57,19 @@ python scripts/init_secrets.py
 
 Подключите доверенный репозиторий командой `ci-agent repos add owner/repo github-login`.
 Второй аргумент задаёт разрешённого инициатора запуска. Список хранится в PostgreSQL.
+По умолчанию публикация отключена. Команда
+`ci-agent repos configure owner/repo publish=on pr=on` разрешает push в отдельную ветку
+и создание Draft PR после успешного повторного CI. Для отслеживания CI нужен профиль `poll`.
 Подробности в [инструкции CLI](cli/README.md#репозитории).
 
 - **Вебхук GitHub.** Для события `workflow_run` нужен публичный HTTPS-адрес
   с путём `/webhook`, формат `application/json` и секрет из `.secrets/github_webhook_secret`.
 - **Опрос GitHub Actions.** Без публичного адреса можно включить профиль
   `poll` в `.env`. Поллер проверяет запуски указанного пользователя каждые
-  30 секунд. При первом запуске он также обрабатывает недавние сбои.
+  30 секунд. После подключения учитываются новые запуски и повторы.
 
 ```dotenv
 COMPOSE_PROFILES=poll
-POLL_REPOSITORY=owner/repo
-POLL_ACTOR=github-login
 ```
 
 ### Запуск и проверка

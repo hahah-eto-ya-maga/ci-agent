@@ -15,7 +15,7 @@ class QueueTests(unittest.TestCase):
         self.addCleanup(self.server.pool.close)
         self.worker = WorkerDatabase()
         self.addCleanup(self.worker.close)
-        self.worker.seed_repository("test/repo", "test")
+        self.server.change_repository("test/repo", "add", "test")
 
     def test_repository_lifecycle(self):
         repo = "other/project"
@@ -26,22 +26,33 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(change(repo, "add", "other"), "exists")
         with self.assertRaises(RepositoryIgnored):
             self.server.enqueue_task(**(args | {"actor": "other"}))
+        configure = self.server.configure_repository
+        self.assertEqual(configure(repo, create_draft_pr=True), "publish_required")
+        self.assertEqual(configure(repo, auto_publish=True, create_draft_pr=True), "enabled")
         task_id = self.server.enqueue_task(**args)
+        self.assertEqual(configure(repo, actor="another"), "busy")
         self.assertEqual(change(repo, "disable"), "disabled")
         with self.assertRaises(RepositoryIgnored):
             self.server.enqueue_task(**args)
         self.assertIsNone(self.worker.claim_next_task())
         self.assertEqual(change(repo, "enable"), "enabled")
         task = self.worker.claim_next_task()
+        self.assertTrue(task["auto_publish"])
         self.assertEqual(task["id"], task_id)
         self.assertEqual(change(repo, "remove"), "busy")
         self.worker.finish_task(task, "completed")
         queued = self.server.enqueue_task(**(args | {"run_id": 13}))
         self.assertEqual(change(repo, "remove"), "removed")
-        self.worker.seed_repository(repo, "user")
         self.assertNotIn(repo, [r["name"] for r in self.server.repositories()])
         self.assertEqual(self.server.event_page(queued, 0)["task"]["status"], "superseded")
         self.assertEqual(change(repo, "add", "new"), "enabled")
+        settings = next(r for r in self.server.repositories() if r["name"] == repo)
+        self.assertFalse(settings["auto_publish"] or settings["create_draft_pr"])
+        configure(repo, actor="another", auto_publish=True, create_draft_pr=True)
+        configure(repo, auto_publish=False)
+        settings = next(r for r in self.worker.repositories() if r["name"] == repo)
+        self.assertEqual(settings["actor"], "another")
+        self.assertFalse(settings["create_draft_pr"])
         self.assertIsNone(self.worker.claim_next_task())
 
     def test_pr_events_and_completion_are_persisted_atomically(self):
@@ -72,6 +83,7 @@ class QueueTests(unittest.TestCase):
                 self.assertIsNotNone(task_id)
                 self.assertIsNone(self.server.enqueue_task(**args))
                 task = self.worker.claim_next_task()
+                self.assertFalse(task["auto_publish"])
                 self.assertEqual(task["id"], task_id)
                 self.worker.wait_for_ci(task, f"ci-agent/fix-{run_id}-1", "b" * 40, "fixed")
                 self.assertIsNone(self.worker.claim_next_task())

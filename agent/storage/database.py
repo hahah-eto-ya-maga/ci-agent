@@ -22,17 +22,10 @@ class Database:
             }
         )
 
-    def seed_repository(self, name: str, actor: str):
-        with self.pool.connection() as conn:
-            conn.execute("""
-                INSERT INTO repositories (name, actor, enabled_since) VALUES (%s, %s, NULL)
-                ON CONFLICT (name) DO NOTHING
-            """, (name, actor))
-
     def repositories(self):
         with self.pool.connection() as conn:
             return conn.execute("""
-                SELECT name, actor, status, enabled_since FROM repositories
+                SELECT name, actor, status, enabled_since, create_draft_pr FROM repositories
                 WHERE status <> 'removed' ORDER BY name
             """).fetchall()
 
@@ -53,7 +46,8 @@ class Database:
                 LIMIT 1
                 FOR UPDATE OF q SKIP LOCKED FOR SHARE OF r SKIP LOCKED
             )
-            RETURNING *
+            RETURNING tasks.*, (SELECT auto_publish FROM repositories
+                                WHERE name = tasks.repository) AS auto_publish
         """
         while True:
             try:
