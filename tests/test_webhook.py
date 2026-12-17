@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from server.app import app, db
-from server.database import DatabaseError, PoolTimeout
+from server.database import DatabaseError, PoolTimeout, RepositoryIgnored
 
 
 class WebhookTests(unittest.TestCase):
@@ -18,6 +18,8 @@ class WebhookTests(unittest.TestCase):
             "action": "completed",
             "repository": {"full_name": "Owner/Repo"},
             "workflow_run": {
+                "actor": {"login": "User"}, "event": "push",
+                "head_repository": {"full_name": "Owner/Repo"},
                 "id": 123, "run_attempt": 2, "conclusion": "failure",
                 "head_sha": "a" * 40, "head_branch": "fix/CI",
             },
@@ -36,7 +38,7 @@ class WebhookTests(unittest.TestCase):
         self.assertEqual(response.json, {"status": "queued", "task_id": 42, "run_id": 123})
         self.enqueue.assert_called_once_with(
             repository="owner/repo", run_id=123, run_attempt=2,
-            commit_sha="a" * 40, branch="fix/CI",
+            commit_sha="a" * 40, branch="fix/CI", actor="user",
         )
 
     def test_ignore_fix_branch(self):
@@ -44,13 +46,34 @@ class WebhookTests(unittest.TestCase):
         self.assertEqual(self.send().json["status"], "ignored")
         self.enqueue.assert_not_called()
 
-    def test_duplicate_without_branch(self):
-        del self.payload["workflow_run"]["head_branch"]
+    def test_duplicate(self):
         self.enqueue.return_value = None
         response = self.send()
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json["status"], "duplicate")
-        self.assertIsNone(self.enqueue.call_args.kwargs["branch"])
+
+    def test_trust_and_membership(self):
+        for change in ({"head_branch": None}, {"event": "pull_request"},
+                       {"triggering_actor": {"login": "other"}}, {"head_repository": None}):
+            with patch.dict(self.payload["workflow_run"], change):
+                self.assertEqual(self.send().json["status"], "ignored")
+        self.enqueue.assert_not_called()
+        self.enqueue.side_effect = RepositoryIgnored
+        self.assertEqual(self.send().json["status"], "ignored")
+
+    def test_repository_management(self):
+        self.enterContext(patch.dict(os.environ, CI_AGENT_ADMIN_TOKEN="admin", CI_AGENT_TOKEN="read"))
+        change = self.enterContext(patch.object(db, "change_repository", return_value="enabled"))
+        def post(name, token="admin"):
+            return self.client.post("/api/repos/add", json={"name": name},
+                                    headers={"Authorization": "Bearer " + token})
+        self.assertEqual(post("Owner/Repo", "read").status_code, 401)
+        self.assertEqual(post("../repo").status_code, 400)
+        change.assert_not_called()
+        self.assertEqual(post("Owner/Repo").status_code, 200)
+        change.assert_called_once_with("owner/repo", "add", "owner")
+        change.return_value = "exists"
+        self.assertEqual(post("owner/repo").status_code, 409)
 
     def test_unrelated_or_unsigned_events_do_not_enqueue(self):
         self.assertEqual(self.send(secret=b"wrong").status_code, 401)

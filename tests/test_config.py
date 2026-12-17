@@ -26,10 +26,14 @@ class ConfigTests(unittest.TestCase):
                         GITHUB_TOKEN="private-token", GITHUB_WEBHOOK_SECRET="private-secret",
                         CREATE_DRAFT_PR="true", PUBLISH_REPOSITORY="owner/other")
         config = PollerConfig.from_env()
-        self.assertFalse(config.draft_pr)
+        self.assertEqual(config.draft_repository, "owner/other")
         self.assertNotIn("private-", repr(config))
         self.env["PUBLISH_REPOSITORY"] = "owner/repo"
-        self.assertTrue(PollerConfig.from_env().draft_pr)
+        self.assertEqual(PollerConfig.from_env().draft_repository, "owner/repo")
+
+    def test_poller_can_start_without_repositories(self):
+        self.env.update(GITHUB_TOKEN="token", GITHUB_WEBHOOK_SECRET="secret")
+        self.assertEqual(PollerConfig.from_env().repository, "")
 
     def test_missing_poller_token(self):
         self.env.update(POLL_REPOSITORY="owner/repo", POLL_ACTOR="user", GITHUB_WEBHOOK_SECRET="secret")

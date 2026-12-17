@@ -8,6 +8,7 @@ from rich.text import Text
 
 from ci_agent.client import ClientError, check_health
 from ci_agent.history import history, replay_demo
+from ci_agent.repos import USAGE, repositories
 
 
 app = typer.Typer(help="Терминальный клиент CI Agent", add_completion=False)
@@ -44,6 +45,7 @@ def main(
                         title_align="left", border_style="cyan", width=64))
     help_text = "/demo   /tasks   /logs ID   /watch ID   /status   /help   /exit\nПодробности: /logs ID --verbose"
     console.print(help_text, style="dim")
+    console.print("/" + USAGE, markup=False, style="dim")
     while True:
         try:
             command = console.input("[bold cyan]› [/]").strip()
@@ -55,6 +57,8 @@ def main(
                 replay_demo(console)
             elif command == "/tasks":
                 history(console, ctx.obj, "tasks")
+            elif command.split()[:1] == ["/repos"]:
+                repositories(console, ctx.obj, command.split()[1:])
             elif command.startswith(("/logs", "/watch")):
                 parts = command.split()
                 if (parts[0] not in ("/watch", "/logs") or len(parts) < 2
@@ -68,6 +72,7 @@ def main(
                     console.print("Просмотр остановлен.")
             elif command == "/help":
                 console.print(help_text)
+                console.print("/" + USAGE, markup=False)
             elif command:
                 console.print("Неизвестная команда. Введите /help.", style="yellow")
         except ClientError as error:
@@ -94,6 +99,16 @@ def status(ctx: typer.Context):
 def run_history(ctx: typer.Context, task_id: int = 0, verbose: bool = False):
     try:
         history(console, ctx.obj, ctx.info_name, task_id, verbose)
+    except ClientError as error:
+        Console(stderr=True).print(Text(str(error), style="red"))
+        raise typer.Exit(1)
+
+
+@app.command()
+def repos(ctx: typer.Context, args: list[str] = typer.Argument(None, help=USAGE)):
+    """Показать подключённые репозитории или изменить подключение."""
+    try:
+        repositories(console, ctx.obj, args or [])
     except ClientError as error:
         Console(stderr=True).print(Text(str(error), style="red"))
         raise typer.Exit(1)

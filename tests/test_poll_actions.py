@@ -3,11 +3,12 @@ import hmac
 import json
 import sys
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent"))
-from poll_actions import check_pending_fixes, deliver, trusted_failure
+from poll_actions import check_pending_fixes, deliver, poll_once, trusted_failure
 from github.client import GitHubClient, GitHubError
 
 
@@ -34,6 +35,24 @@ class PollTests(unittest.TestCase):
         self.assertEqual(headers["X-Hub-Signature-256"],
                          "sha256=" + hmac.new(b"test", body, hashlib.sha256).hexdigest())
         self.assertEqual(json.loads(body)["workflow_run"]["run_attempt"], 2)
+        self.assertEqual(json.loads(body)["workflow_run"]["actor"], self.run["actor"])
+
+    @patch("poll_actions.deliver")
+    def test_multiple_repositories_and_pause(self, deliver_run):
+        db, github = Mock(), Mock()
+        db.pending_fixes.return_value = []
+        row = dict(name="owner/repo", actor="owner", status="enabled",
+                   enabled_since=datetime(2026, 1, 1, tzinfo=timezone.utc))
+        db.repositories.return_value = [row | {"name": "other/repo", "status": "disabled"}, row]
+        old = self.run | {"updated_at": "2025-01-02T00:00:00Z"}
+        new = self.run | {"id": 15, "updated_at": "2026-01-02T00:00:00Z"}
+        github.recent_failed_runs.return_value = [new, old]
+        config = Mock(secret=b"secret", draft_repository="")
+        seen = poll_once(github, db, config, {})
+        github.recent_failed_runs.assert_called_once_with("owner/repo")
+        db.pending_fixes.assert_any_call("other/repo")
+        poll_once(github, db, config, seen)
+        deliver_run.assert_called_once_with("owner/repo", new, b"secret")
 
 
 class FixTests(unittest.TestCase):
