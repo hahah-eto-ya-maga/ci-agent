@@ -16,6 +16,7 @@ CI Agent хранит очередь и результаты обработки 
 | [002_branch_queue.sql](002_branch_queue.sql) | Статусы задач и ограничение параллельной обработки одной ветки |
 | [003_task_events.sql](003_task_events.sql) | Журнал событий, триггеры и уведомления PostgreSQL |
 | [004_waiting_ci.sql](004_waiting_ci.sql) | Данные опубликованного исправления и статус ожидания повторного CI |
+| [005_repositories.sql](005_repositories.sql) | Подключения репозиториев, доверенные пользователи и статус опроса |
 
 ### Обновление существующей базы
 
@@ -23,17 +24,17 @@ CI Agent хранит очередь и результаты обработки 
 воркер и поллер, оставив PostgreSQL запущенным. Недостающие миграции применяются
 по порядку из корня репозитория.
 
-Для базы с уже применёнными миграциями 001–003 достаточно файла 004.
+Для базы с уже применёнными миграциями 001–004 достаточно файла 005.
 В Bash команда выглядит так.
 
 ```bash
-docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < db/004_waiting_ci.sql
+docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < db/005_repositories.sql
 ```
 
 Эквивалент для PowerShell.
 
 ```powershell
-Get-Content -Raw db/004_waiting_ci.sql | docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+Get-Content -Raw db/005_repositories.sql | docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
 ```
 
 После успешного обновления сервисы запускаются командой `docker compose up -d --build`.

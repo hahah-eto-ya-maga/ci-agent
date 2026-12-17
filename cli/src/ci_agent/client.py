@@ -10,17 +10,20 @@ class ClientError(Exception):
     pass
 
 
-def api(url: str) -> httpx.Client:
+def api(url: str, *, admin: bool = False) -> httpx.Client:
     target = httpx.URL(url)
     if target.scheme not in ("http", "https") or not target.host:
         raise ClientError("Укажите URL сервера с http:// или https://")
     local = target.host in {"localhost", "127.0.0.1", "::1"}
     if not local and target.scheme != "https":
         raise ClientError("Для удалённого сервера нужен HTTPS")
-    token = os.getenv("CI_AGENT_TOKEN")
-    path = Path.home() / ".ci-agent" / "token"
+    token = os.getenv("CI_AGENT_ADMIN_TOKEN") if admin else os.getenv("CI_AGENT_TOKEN")
+    path = Path.home() / ".ci-agent" / ("admin-token" if admin else "token")
     if not token and local and target.port == 8080 and path.is_file():
         token = path.read_text(encoding="utf-8").strip()
+    if admin and not token:
+        raise ClientError("Для изменения подключений задайте CI_AGENT_ADMIN_TOKEN")
+    token = token or os.getenv("CI_AGENT_ADMIN_TOKEN")
     if not token:
         raise ClientError("Для доступа к истории задайте CI_AGENT_TOKEN")
     return httpx.Client(base_url=url + "/", headers={"Authorization": f"Bearer {token}"},

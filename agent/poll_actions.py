@@ -4,6 +4,7 @@ import hmac
 import json
 import logging
 import time
+from datetime import datetime
 
 import requests
 
@@ -28,8 +29,9 @@ def trusted_failure(run: dict, repository: str, actor: str) -> bool:
 def deliver(repository: str, run: dict, secret: bytes):
     payload = {
         "action": "completed", "repository": {"full_name": repository},
-        "workflow_run": {key: run[key] for key in
-                         ("id", "run_attempt", "head_sha", "head_branch", "conclusion")},
+        "workflow_run": {key: run.get(key) for key in
+                         ("id", "run_attempt", "head_sha", "head_branch", "conclusion",
+                          "actor", "triggering_actor", "head_repository", "event")},
     }
     body = json.dumps(payload).encode()
     signature = hmac.new(secret, body, hashlib.sha256).hexdigest()
@@ -40,7 +42,7 @@ def deliver(repository: str, run: dict, secret: bytes):
     )
     response.raise_for_status()
     result = response.json()
-    if result.get("status") not in {"queued", "duplicate"}:
+    if result.get("status") not in {"queued", "duplicate", "ignored"}:
         raise ValueError("Unexpected webhook response")
     logging.info("run=%s attempt=%s status=%s task=%s", run["id"], run["run_attempt"],
                  result["status"], result.get("task_id"))
@@ -75,30 +77,45 @@ def check_pending_fixes(github: GitHubClient, db: Database, repository: str, *, 
             logging.warning("CI check failed for task %s: %s", task["id"], error)
 
 
+def poll_once(github, db, config, seen):
+    current = {}
+    for row in db.repositories():
+        repo, since = row["name"], row["enabled_since"]
+        if row["status"] == "enabled":
+            key = (repo, since)
+            known = current[key] = seen.get(key, set())
+            try:
+                runs = github.recent_failed_runs(repo)
+                known.intersection_update((r["id"], r["run_attempt"]) for r in runs)
+                for run in reversed(runs):
+                    attempt = (run["id"], run["run_attempt"])
+                    if attempt in known or not trusted_failure(run, repo, row["actor"]):
+                        continue
+                    if since and datetime.fromisoformat(run["updated_at"].replace("Z", "+00:00")) < since:
+                        continue
+                    deliver(repo, run, config.secret)
+                    known.add(attempt)
+            except (GitHubError, requests.RequestException, ValueError, KeyError) as error:
+                logging.warning("Actions poll failed for %s: %s", repo, error)
+        # Уже опубликованные исправления доводим до результата даже при паузе.
+        check_pending_fixes(github, db, repo, draft_pr=repo == config.draft_repository)
+    return current
+
+
 def main():
     logging.basicConfig(level=logging.INFO)
     config = PollerConfig.from_env()
-    repository = config.repository
     github = GitHubClient(token=config.github_token)
     db = Database()
-    seen = set()
-    logging.info("Tracking %s for %s", repository, config.actor)
+    seen = {}
     try:
+        if config.repository:
+            db.seed_repository(config.repository, config.actor)
         while True:
             try:
-                runs = github.recent_failed_runs(repository)
-                seen.intersection_update((r["id"], r["run_attempt"]) for r in runs)
-                for run in reversed(runs):
-                    key = (run["id"], run["run_attempt"])
-                    if key not in seen and trusted_failure(run, repository, config.actor):
-                        deliver(repository, run, config.secret)
-                        seen.add(key)
-            except (GitHubError, requests.RequestException, ValueError, KeyError) as error:
-                logging.warning("Actions poll failed: %s", error)
-            try:
-                check_pending_fixes(github, db, repository, draft_pr=config.draft_pr)
+                seen = poll_once(github, db, config, seen)
             except (DatabaseError, DatabaseTimeout) as error:
-                logging.warning("Cannot load pending fixes: %s", error)
+                logging.warning("Cannot poll repositories: %s", error)
             time.sleep(30)
     finally:
         db.close()

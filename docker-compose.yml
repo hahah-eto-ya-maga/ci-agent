@@ -14,6 +14,7 @@ services:
       - ./db/002_branch_queue.sql:/docker-entrypoint-initdb.d/002_branch_queue.sql:ro
       - ./db/003_task_events.sql:/docker-entrypoint-initdb.d/003_task_events.sql:ro
       - ./db/004_waiting_ci.sql:/docker-entrypoint-initdb.d/004_waiting_ci.sql:ro
+      - ./db/005_repositories.sql:/docker-entrypoint-initdb.d/005_repositories.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 5s
@@ -28,6 +29,7 @@ services:
     environment:
       GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:?Set GITHUB_WEBHOOK_SECRET in .env}
       CI_AGENT_TOKEN: ${CI_AGENT_TOKEN:-}
+      CI_AGENT_ADMIN_TOKEN: ${CI_AGENT_ADMIN_TOKEN:-}
       PGHOST: postgres
       PGPORT: "5432"
       PGDATABASE: ${POSTGRES_DB:-ci_agent}

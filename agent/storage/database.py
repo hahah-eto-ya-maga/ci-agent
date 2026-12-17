@@ -20,13 +20,27 @@ class Database:
             }
         )
 
+    def seed_repository(self, name: str, actor: str):
+        with self.pool.connection() as conn:
+            conn.execute("""
+                INSERT INTO repositories (name, actor, enabled_since) VALUES (%s, %s, NULL)
+                ON CONFLICT (name) DO NOTHING
+            """, (name, actor))
+
+    def repositories(self):
+        with self.pool.connection() as conn:
+            return conn.execute("""
+                SELECT name, actor, status, enabled_since FROM repositories
+                WHERE status <> 'removed' ORDER BY name
+            """).fetchall()
+
     def claim_next_task(self) -> Task | None:
         query = """
             UPDATE tasks
             SET status = 'running', attempts = attempts + 1, started_at = now()
             WHERE id = (
-                SELECT q.id FROM tasks q
-                WHERE q.status = 'queued'
+                SELECT q.id FROM tasks q JOIN repositories r ON r.name = q.repository
+                WHERE q.status = 'queued' AND r.status = 'enabled'
                 AND NOT EXISTS (
                     SELECT 1 FROM tasks active
                     WHERE active.status = 'running'
@@ -35,7 +49,7 @@ class Database:
                 )
                 ORDER BY q.created_at, q.id
                 LIMIT 1
-                FOR UPDATE OF q SKIP LOCKED
+                FOR UPDATE OF q SKIP LOCKED FOR SHARE OF r SKIP LOCKED
             )
             RETURNING *
         """

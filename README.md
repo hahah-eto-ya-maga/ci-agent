@@ -42,9 +42,14 @@ cp .env.example .env
 | `GITHUB_TOKEN` | Чтение кода и логов GitHub Actions |
 | `GITHUB_WEBHOOK_SECRET` | Подпись событий при обоих способах доставки |
 | `POSTGRES_PASSWORD` | Пароль PostgreSQL |
-| `CI_AGENT_TOKEN` | Доступ CLI к истории задач. При пустом значении API истории отключён |
+| `CI_AGENT_TOKEN` | Чтение истории задач и списка репозиториев |
+| `CI_AGENT_ADMIN_TOKEN` | Управление подключениями через CLI и доступ на чтение |
 
 ### Получение событий
+
+Подключите доверенный репозиторий командой `ci-agent repos add owner/repo github-login`.
+Второй аргумент задаёт разрешённого инициатора запуска. Список хранится в PostgreSQL.
+Подробности в [инструкции CLI](cli/README.md#репозитории).
 
 - **Вебхук GitHub.** Для события `workflow_run` нужен публичный HTTPS-адрес
   с путём `/webhook`, формат `application/json` и секрет из `GITHUB_WEBHOOK_SECRET`.

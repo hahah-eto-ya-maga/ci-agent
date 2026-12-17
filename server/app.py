@@ -10,7 +10,7 @@ from dotenv import load_dotenv
 from flask import Flask, Response, request
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from server.database import Database, DatabaseError, PoolTimeout
+from server.database import Database, DatabaseError, PoolTimeout, RepositoryIgnored
 
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
@@ -33,12 +33,47 @@ def health():
 def authorize_api():
     if not request.path.startswith("/api/"):
         return
-    token = os.getenv("CI_AGENT_TOKEN")
-    if not token:
-        return {"error": "History API disabled"}, 503
+    tokens = [os.getenv("CI_AGENT_ADMIN_TOKEN")]
+    if request.method in ("GET", "HEAD"):
+        tokens.append(os.getenv("CI_AGENT_TOKEN"))
+    if not any(tokens):
+        return {"error": "API disabled"}, 503
     header = request.headers.get("Authorization", "")
-    if not hmac.compare_digest(header.encode(), f"Bearer {token}".encode()):
+    if not any(token and hmac.compare_digest(header.encode(), f"Bearer {token}".encode()) for token in tokens):
         return {"error": "Unauthorized"}, 401
+
+
+@app.get("/api/repos")
+def repositories():
+    try:
+        return {"repos": db.repositories()}
+    except (DatabaseError, PoolTimeout):
+        return {"error": "Database unavailable"}, 503
+
+
+@app.post("/api/repos/<action>")
+def change_repository(action):
+    if action not in {"add", "enable", "disable", "remove"}:
+        return {"error": "Unknown action"}, 404
+    data = request.get_json(silent=True)
+    name = data.get("name") if isinstance(data, dict) else None
+    if (not isinstance(name, str) or not re.fullmatch(r"[a-zA-Z0-9-]{1,39}/[a-zA-Z0-9_.-]{1,100}", name)
+            or name.split("/")[1] in (".", "..")):
+        return {"error": "Invalid repository"}, 400
+    name = name.lower()
+    actor = None
+    if action == "add":
+        actor = data.get("actor", name.split("/")[0])
+        if not isinstance(actor, str) or not re.fullmatch(r"[a-zA-Z0-9-]{1,39}", actor):
+            return {"error": "Invalid actor"}, 400
+        actor = actor.lower()
+    try:
+        status = db.change_repository(name, action, actor)
+    except (DatabaseError, PoolTimeout):
+        return {"error": "Database unavailable"}, 503
+    if status in {"missing", "exists", "busy"}:
+        return {"error": status}, 404 if status == "missing" else 409
+    return {"name": name, "status": status}
 
 
 @app.get("/api/tasks")
@@ -140,11 +175,22 @@ def webhook():
     if branch and branch.startswith("ci-agent/fix-"):
         return {"status": "ignored"}
 
+    def field(obj, key):
+        value = obj.get(key) if isinstance(obj, dict) else None
+        return value.lower() if isinstance(value, str) else None
+
+    actor = field(run.get("actor"), "login")
+    if (not actor or not branch or run.get("event") not in ("push", "workflow_dispatch")
+            or field(run.get("head_repository"), "full_name") != repository.lower()
+            or field(run.get("triggering_actor") or run.get("actor"), "login") != actor):
+        return {"status": "ignored"}
     try:
         task_id = db.enqueue_task(
             repository=repository.lower(), run_id=run_id, run_attempt=attempt,
-            commit_sha=sha.lower(), branch=branch,
+            commit_sha=sha.lower(), branch=branch, actor=actor,
         )
+    except RepositoryIgnored:
+        return {"status": "ignored"}
     except (DatabaseError, PoolTimeout):
         app.logger.exception("Ошибка записи задания CI: run_id=%s", run_id)
         return {"error": "Task queue unavailable"}, 503

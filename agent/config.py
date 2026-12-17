@@ -47,16 +47,15 @@ class PollerConfig:
     actor: str
     secret: bytes = field(repr=False)
     github_token: str = field(repr=False)
-    draft_pr: bool
+    draft_repository: str
 
     @classmethod
     def from_env(cls):
-        repository = required("POLL_REPOSITORY").lower()
+        repository = os.getenv("POLL_REPOSITORY", "").strip().lower()
         return cls(
             repository=repository,
-            actor=required("POLL_ACTOR").lower(),
+            actor=required("POLL_ACTOR").lower() if repository else "",
             secret=required("GITHUB_WEBHOOK_SECRET").encode(),
             github_token=required("GITHUB_TOKEN"),
-            draft_pr=(os.getenv("CREATE_DRAFT_PR", "").lower() == "true"
-                      and publish_repository() == repository),
+            draft_repository=publish_repository() if os.getenv("CREATE_DRAFT_PR", "").lower() == "true" else "",
         )

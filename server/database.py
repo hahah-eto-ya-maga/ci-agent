@@ -3,7 +3,11 @@ from psycopg import Error as DatabaseError
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool, PoolTimeout
 
-__all__ = ["Database", "DatabaseError", "PoolTimeout"]
+__all__ = ["Database", "DatabaseError", "PoolTimeout", "RepositoryIgnored"]
+
+
+class RepositoryIgnored(Exception):
+    """Репозиторий отключён или запуск не соответствует настройкам."""
 
 
 class Database:
@@ -13,9 +17,49 @@ class Database:
             kwargs={"connect_timeout": 5, "options": "-c statement_timeout=3000"},
         )
 
+    def repositories(self):
+        with self.pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+            return cur.execute("""
+                SELECT name, actor, status FROM repositories WHERE status <> 'removed' ORDER BY name
+            """).fetchall()
+
+    def change_repository(self, name: str, action: str, actor: str | None = None) -> str:
+        with self.pool.connection() as conn:
+            if action == "add":
+                row = conn.execute("""
+                    INSERT INTO repositories (name, actor) VALUES (%s, %s)
+                    ON CONFLICT (name) DO UPDATE SET actor = excluded.actor,
+                        status = 'enabled', enabled_since = now()
+                    WHERE repositories.status = 'removed' RETURNING status
+                """, (name, actor)).fetchone()
+                return row[0] if row else "exists"
+            row = conn.execute("""
+                SELECT status FROM repositories WHERE name = %s AND status <> 'removed' FOR UPDATE
+            """, (name,)).fetchone()
+            if not row:
+                return "missing"
+            status = {"enable": "enabled", "disable": "disabled", "remove": "removed"}[action]
+            if row[0] == status:
+                return status
+            if action == "remove":
+                if conn.execute("""
+                    SELECT 1 FROM tasks WHERE repository = %s AND status IN ('running', 'waiting_ci')
+                """, (name,)).fetchone():
+                    return "busy"
+                conn.execute("""
+                    UPDATE tasks SET status = 'superseded', finished_at = now()
+                    WHERE repository = %s AND status = 'queued'
+                """, (name,))
+            conn.execute("""
+                UPDATE repositories SET status = %s,
+                    enabled_since = CASE WHEN %s THEN now() ELSE enabled_since END
+                WHERE name = %s
+            """, (status, action == "enable", name))
+            return status
+
     def enqueue_task(
         self, *, repository: str, run_id: int, run_attempt: int,
-        commit_sha: str, branch: str | None,
+        commit_sha: str, branch: str | None, actor: str,
     ) -> int | None:
         """Вернуть ID новой задачи или None при повторной доставке."""
         query = """
@@ -25,6 +69,11 @@ class Database:
             RETURNING id
         """
         with self.pool.connection() as conn:
+            if not conn.execute("""
+                SELECT 1 FROM repositories WHERE name = %s AND actor = %s AND status = 'enabled'
+                FOR SHARE
+            """, (repository, actor)).fetchone():
+                raise RepositoryIgnored
             row = conn.execute(query, (repository, run_id, run_attempt, commit_sha, branch)).fetchone()
             return row[0] if row else None
 
