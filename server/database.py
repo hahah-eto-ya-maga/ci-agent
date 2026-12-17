@@ -2,6 +2,7 @@ import psycopg
 from psycopg import Error as DatabaseError
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool, PoolTimeout
+from service_secrets import read_secret
 
 __all__ = ["Database", "DatabaseError", "PoolTimeout", "RepositoryIgnored"]
 
@@ -12,9 +13,10 @@ class RepositoryIgnored(Exception):
 
 class Database:
     def __init__(self):
+        self.password = read_secret("postgres_password", optional=True)
         self.pool = ConnectionPool(
             min_size=0, max_size=3, timeout=5,
-            kwargs={"connect_timeout": 5, "options": "-c statement_timeout=3000"},
+            kwargs={"connect_timeout": 5, "options": "-c statement_timeout=3000", "password": self.password},
         )
 
     def repositories(self):
@@ -103,7 +105,7 @@ class Database:
 
     def follow(self, task_id: int, after: int):
         # LISTEN до первой выборки. Уведомления лишь будят читателя.
-        with psycopg.connect(autocommit=True, connect_timeout=5) as listener:
+        with psycopg.connect(autocommit=True, connect_timeout=5, password=self.password) as listener:
             listener.execute(f"LISTEN task_events_{int(task_id)}")
             while True:
                 page = self.event_page(task_id, after)

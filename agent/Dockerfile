@@ -12,5 +12,7 @@ WORKDIR /app
 RUN useradd --create-home --uid 10001 app && mkdir /app/repos && chown app:app /app/repos
 COPY --from=builder /opt/venv /opt/venv
 COPY agent/ /app/agent/
+COPY service_secrets.py /app/
+ENV PYTHONPATH=/app
 USER app
 CMD ["python", "agent/main.py"]

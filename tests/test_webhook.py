@@ -1,7 +1,6 @@
 import hashlib
 import hmac
 import json
-import os
 import unittest
 from unittest.mock import patch
 
@@ -12,7 +11,8 @@ from server.database import DatabaseError, PoolTimeout, RepositoryIgnored
 class WebhookTests(unittest.TestCase):
     def setUp(self):
         self.client = app.test_client()
-        self.enterContext(patch.dict(os.environ, GITHUB_WEBHOOK_SECRET="test-secret"))
+        self.secrets = {"github_webhook_secret": "test-secret"}
+        self.enterContext(patch("server.app.read_secret", side_effect=lambda name, **_: self.secrets.get(name)))
         self.enqueue = self.enterContext(patch.object(db, "enqueue_task", return_value=42))
         self.payload = {
             "action": "completed",
@@ -62,7 +62,7 @@ class WebhookTests(unittest.TestCase):
         self.assertEqual(self.send().json["status"], "ignored")
 
     def test_repository_management(self):
-        self.enterContext(patch.dict(os.environ, CI_AGENT_ADMIN_TOKEN="admin", CI_AGENT_TOKEN="read"))
+        self.secrets.update(ci_agent_admin_token="admin", ci_agent_token="read")
         change = self.enterContext(patch.object(db, "change_repository", return_value="enabled"))
         def post(name, token="admin"):
             return self.client.post("/api/repos/add", json={"name": name},

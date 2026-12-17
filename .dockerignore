@@ -1,6 +1,7 @@
 .git
 cli/
 .env
+.secrets
 .env.*
 .venv
 **/__pycache__

@@ -29,7 +29,7 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
       - run: python -m pip install ruff==0.14.10
-      - run: ruff check agent server tests cli/src cli/tests
+      - run: ruff check agent executor server tests cli/src cli/tests scripts service_secrets.py
 
   tests:
     runs-on: ubuntu-latest
@@ -101,10 +101,8 @@ jobs:
           persist-credentials: false
       - name: Build images and test workspace write restrictions
         run: |
-          docker compose build --build-arg REGISTRY=public.ecr.aws/docker/library agent server
+          python3 scripts/init_secrets.py
+          docker compose build --build-arg REGISTRY=public.ecr.aws/docker/library agent server executor
           docker compose run --rm --no-deps -T agent python - < tests/container/test_shell.py
         env:
           MODEL_ID: unused
-          OPENAI_API_KEY: unused
-          GITHUB_WEBHOOK_SECRET: unused
-          POSTGRES_PASSWORD: unused

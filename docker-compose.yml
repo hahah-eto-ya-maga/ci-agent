@@ -7,7 +7,9 @@ services:
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-ci_agent}
       POSTGRES_USER: ${POSTGRES_USER:-ci_agent}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets:
+      - postgres_password
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./db/001_tasks.sql:/docker-entrypoint-initdb.d/001_tasks.sql:ro
@@ -26,15 +28,16 @@ services:
       context: .
       dockerfile: server/Dockerfile
     restart: unless-stopped
+    secrets:
+      - github_webhook_secret
+      - ci_agent_token
+      - ci_agent_admin_token
+      - postgres_password
     environment:
-      GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:?Set GITHUB_WEBHOOK_SECRET in .env}
-      CI_AGENT_TOKEN: ${CI_AGENT_TOKEN:-}
-      CI_AGENT_ADMIN_TOKEN: ${CI_AGENT_ADMIN_TOKEN:-}
       PGHOST: postgres
       PGPORT: "5432"
       PGDATABASE: ${POSTGRES_DB:-ci_agent}
       PGUSER: ${POSTGRES_USER:-ci_agent}
-      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     depends_on:
       postgres:
         condition: service_healthy
@@ -51,22 +54,55 @@ services:
     restart: unless-stopped
     init: true
     environment:
-      OPENAI_API_KEY: ${OPENAI_API_KEY:?Set OPENAI_API_KEY in .env}
-      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
+      EXECUTOR_ENABLED: ${EXECUTOR_ENABLED:-0}
       MODEL_ID: ${MODEL_ID:?Set MODEL_ID in .env}
-      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
       PUBLISH_REPOSITORY: ${PUBLISH_REPOSITORY:-}
       PROTECTED_PATHS: ${PROTECTED_PATHS:-}
       PGHOST: postgres
       PGPORT: "5432"
       PGDATABASE: ${POSTGRES_DB:-ci_agent}
       PGUSER: ${POSTGRES_USER:-ci_agent}
-      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     volumes:
       - agent_repos:/app/repos
+    secrets:
+      - openai_api_key
+      - openai_base_url
+      - github_token
+      - postgres_password
+      - source: executor_token_${EXECUTOR_ENABLED:-0}
+        target: executor_token
+    networks: [default, execution]
     depends_on:
+      executor:
+        condition: service_healthy
       postgres:
         condition: service_healthy
+
+  executor:
+    scale: ${EXECUTOR_ENABLED:-0}
+    build:
+      context: .
+      dockerfile: executor/Dockerfile
+    image: ${COMPOSE_PROJECT_NAME}-executor:local
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m
+    networks: [execution]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    secrets:
+      - source: executor_token_1
+        target: executor_token
+    environment:
+      REPOS_VOLUME: ${COMPOSE_PROJECT_NAME}_agent_repos
+      RUNTIME_IMAGE: ${COMPOSE_PROJECT_NAME}-executor:local
+      HOME: /tmp
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
+      interval: 5s
+      timeout: 4s
+      retries: 5
 
   actions-poller:
     profiles: ["poll"]
@@ -75,6 +111,10 @@ services:
       dockerfile: agent/Dockerfile
     command: ["python", "agent/poll_actions.py"]
     restart: unless-stopped
+    secrets:
+      - github_token
+      - github_webhook_secret
+      - postgres_password
     environment:
       POLL_REPOSITORY: ${POLL_REPOSITORY:-}
       POLL_ACTOR: ${POLL_ACTOR:-}
@@ -84,9 +124,6 @@ services:
       PGPORT: "5432"
       PGDATABASE: ${POSTGRES_DB:-ci_agent}
       PGUSER: ${POSTGRES_USER:-ci_agent}
-      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
-      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
-      GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:?Set GITHUB_WEBHOOK_SECRET in .env}
     depends_on:
       nginx:
         condition: service_started
@@ -105,3 +142,28 @@ services:
 volumes:
   postgres_data:
   agent_repos:
+
+secrets:
+  openai_api_key:
+    file: ./.secrets/openai_api_key
+  openai_base_url:
+    file: ./.secrets/openai_base_url
+  github_token:
+    file: ./.secrets/github_token
+  github_webhook_secret:
+    file: ./.secrets/github_webhook_secret
+  postgres_password:
+    file: ./.secrets/postgres_password
+  ci_agent_token:
+    file: ./.secrets/ci_agent_token
+  ci_agent_admin_token:
+    file: ./.secrets/ci_agent_admin_token
+  # В локальном режиме реальный ключ не монтируется даже при наличии на диске.
+  executor_token_0:
+    file: ./executor/disabled
+  executor_token_1:
+    file: ./.secrets/executor_token
+
+networks:
+  execution:
+    internal: true

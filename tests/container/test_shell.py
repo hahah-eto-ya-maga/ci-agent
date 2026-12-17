@@ -14,6 +14,9 @@ from workspace.publisher import PublicationError, run_checks
 class ShellTests(unittest.TestCase):
     def test_read_only_workspace(self):
         with tempfile.TemporaryDirectory() as tmp, Workspace(LocalBackend(Path(tmp))) as workspace:
+            secret = Path("/run/secrets/postgres_password")
+            self.assertTrue(secret.is_file())
+            self.assertIn("Permission denied", run_bash(workspace, f"cat {secret} >/dev/null"))
             root = Path(tmp)
             protected = root / ".gitignore"
             protected.write_text("original")

@@ -11,6 +11,7 @@ WORKDIR /app
 RUN useradd --create-home --uid 10001 app
 COPY --from=builder /opt/venv /opt/venv
 COPY server/*.py /app/server/
+COPY service_secrets.py /app/
 USER app
 EXPOSE 8000
 CMD ["gunicorn", "--bind", "0.0.0.0:8000", "--workers", "2", "--threads", "6", "--access-logfile", "-", "--error-logfile", "-", "server.app:app"]
