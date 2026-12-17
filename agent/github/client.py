@@ -1,13 +1,19 @@
 import io
 import base64
+import logging
 import os
 import re
 import subprocess
+import time
 import zipfile
 from pathlib import Path
 from urllib.parse import quote, urlparse
 
 import requests
+
+logger = logging.getLogger(__name__)
+RETRY_DELAYS = (1, 2, 4)
+RETRY_STATUSES = {408, 500, 502, 503, 504}
 
 
 class GitHubError(Exception):
@@ -36,18 +42,31 @@ class GitHubClient:
         return f"/repos/{repository}"
 
     def _request(self, method: str, path: str, status: int = 200, **kwargs):
-        try:
-            response = self.session.request(
-                method, f"https://api.github.com{path}", timeout=self.timeout,
-                allow_redirects=False, **kwargs,
-            )
-        except requests.RequestException as error:
-            raise GitHubError("Не удалось обратиться к GitHub API") from error
-        if response.status_code != status:
-            code = response.status_code
-            response.close()
-            raise GitHubError(f"GitHub API: {method} {path} вернул HTTP {code}")
-        return response
+        # При обрыве связи POST мог уже создать PR на GitHub.
+        delays = iter(RETRY_DELAYS if method == "GET" else ())
+        while True:
+            delay = next(delays, None)
+            try:
+                response = self.session.request(
+                    method, f"https://api.github.com{path}", timeout=self.timeout,
+                    allow_redirects=False, **kwargs,
+                )
+            except requests.RequestException as error:
+                transient = isinstance(error, (requests.ConnectionError, requests.Timeout,
+                                               requests.exceptions.ChunkedEncodingError))
+                if delay is None or not transient or isinstance(error, requests.exceptions.SSLError):
+                    raise GitHubError("Не удалось обратиться к GitHub API") from error
+                reason = type(error).__name__
+            else:
+                code = response.status_code
+                if code == status:
+                    return response
+                response.close()
+                if delay is None or code not in RETRY_STATUSES:
+                    raise GitHubError(f"GitHub API: {method} {path} вернул HTTP {code}")
+                reason = f"HTTP {code}"
+            logger.warning("GitHub API: %s %s — %s, повтор через %d с", method, path, reason, delay)
+            time.sleep(delay)
 
     def recent_failed_runs(self, repository: str) -> list[dict]:
         path = f"{self._repository_path(repository)}/actions/runs"

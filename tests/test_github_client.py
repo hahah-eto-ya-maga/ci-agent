@@ -6,7 +6,7 @@ import sys
 import unittest
 import zipfile
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import requests
 
@@ -25,6 +25,39 @@ def response(status, content=b"", headers=None):
 
 
 class GitHubClientTests(unittest.TestCase):
+    @patch("github.client.time.sleep")
+    def test_branch_head_recovers_from_transient_errors(self, sleep):
+        body = json.dumps({"commit": {"sha": "a" * 40}}).encode()
+        replies = [requests.ConnectionError("RemoteDisconnected"), requests.Timeout(),
+                   response(503), response(200, body)]
+        with patch.object(self.client.session, "request", side_effect=replies) as api:
+            self.assertEqual(self.client.branch_head("owner/repo", "main"), "a" * 40)
+        self.assertEqual(api.call_args_list, [api.call_args] * 4)
+        self.assertEqual(sleep.call_args_list, [call(1), call(2), call(4)])
+
+    @patch("github.client.time.sleep")
+    def test_retry_budget_exhausted(self, sleep):
+        with patch.object(self.client.session, "request", side_effect=requests.Timeout()) as api:
+            with self.assertRaises(GitHubError) as error:
+                self.client.get_workflow_run("owner/repo", 42)
+        self.assertIsInstance(error.exception.__cause__, requests.Timeout)
+        self.assertEqual(api.call_count, 4)
+        self.assertEqual(sleep.call_count, 3)
+
+    @patch("github.client.time.sleep")
+    def test_no_retry_for_access_errors_tls_or_post(self, sleep):
+        for reply in [response(401), response(403), response(404), requests.exceptions.SSLError()]:
+            with patch.object(self.client.session, "request", side_effect=[reply]) as api:
+                with self.assertRaises(GitHubError):
+                    self.client.branch_head("owner/repo", "main")
+                api.assert_called_once()
+        for reply in [response(503), requests.ConnectionError()]:
+            with patch.object(self.client.session, "request", side_effect=[reply]) as api:
+                with self.assertRaises(GitHubError):
+                    self.client.create_pull_request("owner/repo", "Fix", "fix", "main")
+                api.assert_called_once()
+        sleep.assert_not_called()
+
     def test_branch_head_escapes_slash(self):
         body = json.dumps({"commit": {"sha": "a" * 40}}).encode()
         with patch.object(self.client.session, "request", return_value=response(200, body)) as api:
