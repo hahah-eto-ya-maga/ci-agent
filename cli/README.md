@@ -32,6 +32,9 @@ ci-agent --version
 ```sh
 ci-agent repos
 ci-agent repos add owner/repo github-login
+ci-agent repos configure owner/repo publish=on pr=on
+ci-agent repos configure owner/repo actor=other-login
+ci-agent repos configure owner/repo publish=off
 ci-agent repos disable owner/repo
 ci-agent repos enable owner/repo
 ci-agent repos remove owner/repo
@@ -39,7 +42,15 @@ ci-agent repos remove owner/repo
 
 В интерактивном режиме используйте `/repos` с теми же аргументами.
 Без логина агент принимает запуски владельца репозитория. Для организации
-укажите логин доверенного пользователя. Подключение сохраняет настройку локально.
+укажите логин доверенного пользователя. Настройки хранятся в PostgreSQL.
+
+Перезапуск после `configure` не нужен. При добавлении репозитория, в том числе
+повторном, push и Draft PR выключены. Воркер читает `publish` при получении задачи.
+Уже начатые задачи сохраняют это разрешение. Поллер проверяет `pr` при очередном
+опросе, в том числе для опубликованных исправлений. Опция `pr=on` требует
+включённого push. Команда `publish=off` выключает и Draft PR.
+Для смены `actor` дождитесь завершения задач в очереди, в работе и на повторном CI.
+
 Права GitHub-токена, настройку вебхука или запуск профиля `poll` обеспечьте отдельно.
 Подключайте только доверенный код.
 

@@ -61,7 +61,7 @@ class PublisherTests(unittest.TestCase):
 
     def test_push_only_checked_snapshot(self):
         self.publish()
-        branch = "ci-agent/fix-123-1"
+        branch = "ci-agent/main-fix-123-1"
         self.assertEqual(self.git("rev-parse", branch + "^"), self.base)
         self.assertEqual(self.git("diff", "--name-only", self.base, branch), "calc.py")
         self.assertEqual(self.git("show", branch + ":calc.py"), "answer = 42")
@@ -71,10 +71,10 @@ class PublisherTests(unittest.TestCase):
         self.check_head.assert_called_once()
 
     def test_no_update_of_existing_branch(self):
-        self.git("branch", "ci-agent/fix-123-1")
+        self.git("branch", "ci-agent/main-fix-123-1")
         with self.assertRaises(GitHubError):
             self.publish()
-        self.assertEqual(self.git("rev-parse", "ci-agent/fix-123-1"), self.base)
+        self.assertEqual(self.git("rev-parse", "ci-agent/main-fix-123-1"), self.base)
 
     def test_failing_checks_block_push(self):
         self.code.write_text("answer = 41\n")

@@ -15,7 +15,7 @@ from workspace.backends.base import CommandResult
 class BranchTests(unittest.TestCase):
     def setUp(self):
         self.task = dict(id=42, repository="owner/repo", branch="main",
-                         attempts=1, commit_sha="a" * 40)
+                         auto_publish=False, attempts=1, commit_sha="a" * 40)
         self.db = Mock()
         self.loader = Mock()
         self.loader.logs_path.return_value = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -36,7 +36,7 @@ class BranchTests(unittest.TestCase):
 
     def test_push_releases_worker_without_finishing_task(self):
         fix = Mock(branch="ci-agent/fix-14-2", sha="b" * 40, url="https://example.org")
-        self.config = WorkerConfig("model", "test-key", publish_repository="owner/repo")
+        self.task["auto_publish"] = True
         tool = Mock(id="check")
         tool.function.name = "run_tests"
         tool.function.arguments = '{"command":"pytest -q"}'
@@ -71,7 +71,8 @@ class BranchTests(unittest.TestCase):
         self.db.finish_task.assert_called_once_with(self.task, "failed", error="OSError")
 
     def test_docker_factory_passed_to_publisher(self):
-        self.config = replace(self.config, publish_repository="owner/repo",
+        self.task["auto_publish"] = True
+        self.config = replace(self.config,
                               workspace_backend="docker", executor_token="test")
         with patch("worker.DockerBackend") as docker, patch("worker.publish_fix") as publish:
             docker.return_value.working_dir = "/workspace"

@@ -61,6 +61,23 @@ class WebhookTests(unittest.TestCase):
         self.enqueue.side_effect = RepositoryIgnored
         self.assertEqual(self.send().json["status"], "ignored")
 
+    def test_repository_configuration(self):
+        self.secrets.update(ci_agent_admin_token="admin", ci_agent_token="read")
+        configure = self.enterContext(patch.object(db, "configure_repository", return_value="enabled"))
+
+        def post(token="admin", **settings):
+            return self.client.post("/api/repos/configure", json={"name": "Owner/Repo", **settings},
+                                    headers={"Authorization": "Bearer " + token})
+
+        self.assertEqual(post("read", auto_publish=True).status_code, 401)
+        for settings in ({}, {"auto_publish": "false"}, {"actor": None}, {"pr": True}):
+            self.assertEqual(post(**settings).status_code, 400)
+        configure.assert_not_called()
+        self.assertEqual(post(actor="Dev", auto_publish=True).status_code, 200)
+        configure.assert_called_once_with("owner/repo", actor="dev", auto_publish=True, create_draft_pr=None)
+        configure.return_value = "publish_required"
+        self.assertEqual(post(create_draft_pr=True).status_code, 400)
+
     def test_repository_management(self):
         self.secrets.update(ci_agent_admin_token="admin", ci_agent_token="read")
         change = self.enterContext(patch.object(db, "change_repository", return_value="enabled"))

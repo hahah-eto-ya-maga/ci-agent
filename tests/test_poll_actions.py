@@ -21,7 +21,7 @@ class PollTests(unittest.TestCase):
     def test_only_trusted_failures(self):
         self.assertTrue(trusted_failure(self.run, "owner/repo", "owner"))
         for change in (dict(event="pull_request"), dict(conclusion="success"),
-                       dict(head_branch="ci-agent/fix-14-2"),
+                       dict(head_branch="ci-agent/fix-14-2"), dict(head_branch="ci-agent/main-fix-14-2"),
                        dict(head_repository={"full_name": "someone/repo"}),
                        dict(actor={"login": "bot"}), dict(triggering_actor={"login": "bot"})):
             self.assertFalse(trusted_failure(self.run | change, "owner/repo", "owner"))
@@ -42,12 +42,12 @@ class PollTests(unittest.TestCase):
         db, github = Mock(), Mock()
         db.pending_fixes.return_value = []
         row = dict(name="owner/repo", actor="owner", status="enabled",
-                   enabled_since=datetime(2026, 1, 1, tzinfo=timezone.utc))
+                   create_draft_pr=False, enabled_since=datetime(2026, 1, 1, tzinfo=timezone.utc))
         db.repositories.return_value = [row | {"name": "other/repo", "status": "disabled"}, row]
         old = self.run | {"updated_at": "2025-01-02T00:00:00Z"}
         new = self.run | {"id": 15, "updated_at": "2026-01-02T00:00:00Z"}
         github.recent_failed_runs.return_value = [new, old]
-        config = Mock(secret=b"secret", draft_repository="")
+        config = Mock(secret=b"secret")
         seen = poll_once(github, db, config, {})
         github.recent_failed_runs.assert_called_once_with("owner/repo")
         db.pending_fixes.assert_any_call("other/repo")
@@ -74,13 +74,14 @@ class FixTests(unittest.TestCase):
         check_pending_fixes(self.github, self.db, "owner/repo", draft_pr=True)
 
     def test_draft_targets_original_branch_after_success(self):
+        self.run["head_branch"] = self.task["fix_branch"] = "ci-agent/feature-fix-14-2"
         self.github.find_pull_request.return_value = None
         self.github.branch_head.side_effect = ["a" * 40, "b" * 40]
         self.github.create_pull_request.return_value = {"html_url": "https://github.com/owner/repo/pull/1"}
         self.poll_pr()
         args = self.github.create_pull_request.call_args.kwargs
         self.assertTrue(args["draft"])
-        self.assertEqual((args["head"], args["base"]), ("ci-agent/fix-14-2", "feature"))
+        self.assertEqual((args["head"], args["base"]), ("ci-agent/feature-fix-14-2", "feature"))
         self.assertIn("/runs/14/attempts/2", args["body"])
         self.assertIn("/runs/88", args["body"])
         self.assertEqual(self.db.record_ci_run.call_args.kwargs["pr"]["status"], "created")

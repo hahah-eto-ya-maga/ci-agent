@@ -1,3 +1,4 @@
+from github.branches import fix_branch_name
 from github.client import GitHubClient
 from models.task import PendingFix, PullRequestResult
 
@@ -11,7 +12,9 @@ def should_retry_pr(result: PullRequestResult, previous_failures: int) -> bool:
 
 def ensure_fix_pr(github: GitHubClient, task: PendingFix, run_id: int) -> PullRequestResult:
     repo, base, head = task["repository"], task["branch"], task["fix_branch"]
-    if not base or head != f"ci-agent/fix-{task['run_id']}-{task['run_attempt']}":
+    # При обновлении в waiting_ci могут оставаться ветки со старым именем.
+    legacy = f"ci-agent/fix-{task['run_id']}-{task['run_attempt']}"
+    if not base or head not in (legacy, fix_branch_name(base, task["run_id"], task["run_attempt"])):
         return {"status": "skipped", "reason": "Некорректная пара веток"}
     existing = github.find_pull_request(repo, head, base)
     if existing:

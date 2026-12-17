@@ -49,7 +49,7 @@ def repositories():
 
 @app.post("/api/repos/<action>")
 def change_repository(action):
-    if action not in {"add", "enable", "disable", "remove"}:
+    if action not in {"add", "enable", "disable", "remove", "configure"}:
         return {"error": "Unknown action"}, 404
     data = request.get_json(silent=True)
     name = data.get("name") if isinstance(data, dict) else None
@@ -58,13 +58,23 @@ def change_repository(action):
         return {"error": "Invalid repository"}, 400
     name = name.lower()
     actor = None
-    if action == "add":
+    if action == "add" or (action == "configure" and "actor" in data):
         actor = data.get("actor", name.split("/")[0])
         if not isinstance(actor, str) or not re.fullmatch(r"[a-zA-Z0-9-]{1,39}", actor):
             return {"error": "Invalid actor"}, 400
         actor = actor.lower()
     try:
-        status = db.change_repository(name, action, actor)
+        if action == "configure":
+            flags = {"auto_publish", "create_draft_pr"}
+            if (len(data) == 1 or data.keys() - flags - {"name", "actor"}
+                    or any(not isinstance(data[k], bool) for k in flags & data.keys())):
+                return {"error": "Invalid settings"}, 400
+            status = db.configure_repository(name, actor=actor, auto_publish=data.get("auto_publish"),
+                                             create_draft_pr=data.get("create_draft_pr"))
+            if status == "publish_required":
+                return {"error": status}, 400
+        else:
+            status = db.change_repository(name, action, actor)
     except (DatabaseError, PoolTimeout):
         return {"error": "Database unavailable"}, 503
     if status in {"missing", "exists", "busy"}:
@@ -168,7 +178,7 @@ def webhook():
         return {"error": "Invalid workflow_run.head_sha"}, 400
     if branch is not None and (not isinstance(branch, str) or "\x00" in branch):
         return {"error": "Invalid workflow_run.head_branch"}, 400
-    if branch and branch.startswith("ci-agent/fix-"):
+    if branch and branch.startswith("ci-agent/"):
         return {"status": "ignored"}
 
     def field(obj, key):

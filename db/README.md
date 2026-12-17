@@ -17,6 +17,7 @@ CI Agent хранит очередь и результаты обработки 
 | [003_task_events.sql](003_task_events.sql) | Журнал событий, триггеры и уведомления PostgreSQL |
 | [004_waiting_ci.sql](004_waiting_ci.sql) | Данные опубликованного исправления и статус ожидания повторного CI |
 | [005_repositories.sql](005_repositories.sql) | Подключения репозиториев, доверенные пользователи и статус опроса |
+| [006_repository_settings.sql](006_repository_settings.sql) | Разрешения на push и создание Draft PR |
 
 ### Обновление существующей базы
 
@@ -24,20 +25,27 @@ CI Agent хранит очередь и результаты обработки 
 воркер и поллер, оставив PostgreSQL запущенным. Недостающие миграции применяются
 по порядку из корня репозитория.
 
-Для базы с уже применёнными миграциями 001–004 достаточно файла 005.
+Для базы с уже применёнными миграциями 001–005 достаточно файла 006.
 В Bash команда выглядит так.
 
 ```bash
-docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < db/005_repositories.sql
+docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < db/006_repository_settings.sql
 ```
 
 Эквивалент для PowerShell.
 
 ```powershell
-Get-Content -Raw db/005_repositories.sql | docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+Get-Content -Raw db/006_repository_settings.sql | docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
 ```
 
-После успешного обновления сервисы запускаются командой `docker compose up -d --build`.
+Миграция сохраняет подключения и доверенных пользователей. Новые разрешения выключены.
+Для переноса старых настроек запустите обновлённый API через `docker compose up -d --no-deps --build server`
+при работающем nginx. Проверьте подключения через `ci-agent repos`. Для репозитория из
+`PUBLISH_REPOSITORY` выполните `ci-agent repos configure owner/repo publish=on`.
+Добавьте `pr=on`, если ранее было задано `CREATE_DRAFT_PR=true`. Удалите эти две переменные,
+`POLL_REPOSITORY` и `POLL_ACTOR` из `.env`.
+
+После обновления сервисы запускаются командой `docker compose up -d --build`.
 
 Миграция 002 создаёт уникальный индекс. Если у одной ветки уже есть несколько
 задач в статусе `running`, транзакция откатится. Перед повторным применением

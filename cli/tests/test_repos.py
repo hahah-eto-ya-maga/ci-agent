@@ -15,10 +15,20 @@ class RepoCommands(unittest.TestCase):
 
     def test_list(self):
         with patch("httpx.Client.get", return_value=httpx.Response(200, json={
-                "repos": [{"name": "org/repo", "actor": "dev", "status": "disabled"}]})):
+                "repos": [{"name": "org/repo", "actor": "dev", "status": "disabled", "auto_publish": True, "create_draft_pr": False}]})):
             result = self.runner.invoke(app, ["repos"])
             self.assertEqual(result.exit_code, 0, result.output)
             self.assertIn("org/repo", result.output)
+
+    def test_configure(self):
+        with patch("httpx.Client.post", return_value=httpx.Response(200, json={"name": "org/repo"})) as post:
+            args = ["repos", "configure", "org/repo"]
+            result = self.runner.invoke(app, args + ["actor=dev", "publish=on", "pr=off"])
+            self.assertEqual(result.exit_code, 0, result.output)
+            post.assert_called_once_with("api/repos/configure", json={
+                "name": "org/repo", "actor": "dev", "auto_publish": True, "create_draft_pr": False})
+            self.assertEqual(self.runner.invoke(app, args + ["publish=nope"]).exit_code, 1)
+            self.assertEqual(post.call_count, 1)
 
     def test_actions(self):
         for action in ("add", "enable", "disable", "remove"):

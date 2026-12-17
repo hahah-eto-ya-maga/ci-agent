@@ -26,7 +26,7 @@ class ConfigTests(unittest.TestCase):
         self.env.update(MODEL_ID="model",
                         PUBLISH_REPOSITORY=" Owner/Repo ", PROTECTED_PATHS="a.py, tests/,,a.py")
         config = WorkerConfig.from_env()
-        self.assertEqual(config.publish_repository, "owner/repo")
+        self.assertFalse(hasattr(config, "publish_repository"))
         self.assertEqual(config.protected_paths, (".git", "ci.log", "a.py", "tests"))
         self.assertNotIn("private-key", repr(config))
         self.assertEqual(config.workspace_backend, "local")
@@ -81,14 +81,12 @@ class ConfigTests(unittest.TestCase):
                         CREATE_DRAFT_PR="true", PUBLISH_REPOSITORY="owner/other")
         (self.directory / "github_token").write_text("private-token")
         config = PollerConfig.from_env()
-        self.assertEqual(config.draft_repository, "owner/other")
+        self.assertFalse(hasattr(config, "draft_repository"))
         self.assertNotIn("private-", repr(config))
-        self.env["PUBLISH_REPOSITORY"] = "owner/repo"
-        self.assertEqual(PollerConfig.from_env().draft_repository, "owner/repo")
 
     def test_poller_can_start_without_repositories(self):
         (self.directory / "github_token").write_text("token")
-        self.assertEqual(PollerConfig.from_env().repository, "")
+        self.assertEqual(PollerConfig.from_env().github_token, "token")
 
     def test_missing_poller_token(self):
         self.env.update(POLL_REPOSITORY="owner/repo", POLL_ACTOR="user")
