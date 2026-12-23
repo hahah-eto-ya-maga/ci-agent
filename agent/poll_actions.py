@@ -22,7 +22,7 @@ def trusted_failure(run: dict, repository: str, actor: str) -> bool:
         and (run.get("actor") or {}).get("login", "").lower() == actor
         and (run.get("triggering_actor") or run["actor"]).get("login", "").lower() == actor
         and bool(run.get("head_branch"))
-        and not run["head_branch"].startswith("ci-agent/fix-")
+        and not run["head_branch"].startswith("ci-agent/")
     )
 
 
@@ -98,7 +98,7 @@ def poll_once(github, db, config, seen):
             except (GitHubError, requests.RequestException, ValueError, KeyError) as error:
                 logging.warning("Actions poll failed for %s: %s", repo, error)
         # Уже опубликованные исправления доводим до результата даже при паузе.
-        check_pending_fixes(github, db, repo, draft_pr=repo == config.draft_repository)
+        check_pending_fixes(github, db, repo, draft_pr=row["create_draft_pr"])
     return current
 
 
@@ -109,8 +109,6 @@ def main():
     db = Database()
     seen = {}
     try:
-        if config.repository:
-            db.seed_repository(config.repository, config.actor)
         while True:
             try:
                 seen = poll_once(github, db, config, seen)

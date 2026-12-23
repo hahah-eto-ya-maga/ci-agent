@@ -8,6 +8,7 @@ from core.tools.shell import run_tests
 from workspace import Workspace
 from workspace.backends.local import LocalBackend
 from models.task import Task
+from github.branches import fix_branch_name
 from github.client import GitHubClient
 
 
@@ -39,9 +40,10 @@ def publish_fix(github: GitHubClient, task: Task, workspace: Path, protected_pat
     if not test_command:
         raise PublicationError("После последней правки нет успешного запуска run_tests")
     repo, base = task["repository"], task["commit_sha"]
-    branch = f"ci-agent/fix-{task['run_id']}-{task['run_attempt']}"
-    if not task.get("branch") or task["branch"].startswith("ci-agent/fix-"):
+    if not task.get("branch") or task["branch"].startswith("ci-agent/"):
         raise PublicationError("Нет подходящей исходной ветки")
+
+    branch = fix_branch_name(task["branch"], task["run_id"], task["run_attempt"])
 
     # Снимок должен находиться в том же томе, что и checkout.
     with TemporaryDirectory(prefix="verify-", dir=workspace.parent) as tmp:

@@ -15,6 +15,7 @@ class Task(TypedDict):
     fix_branch: str | None
     fix_run_id: int | None
     status: TaskStatus
+    auto_publish: bool
     attempts: int
     result: str | None
     error: str | None

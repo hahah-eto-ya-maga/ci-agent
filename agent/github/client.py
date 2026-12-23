@@ -11,6 +11,8 @@ from urllib.parse import quote, urlparse
 
 import requests
 
+from github.branches import valid_fix_branch
+
 logger = logging.getLogger(__name__)
 RETRY_DELAYS = (1, 2, 4)
 RETRY_STATUSES = {408, 500, 502, 503, 504}
@@ -107,7 +109,7 @@ class GitHubClient:
 
     def push_fix(self, repository: str, checkout: Path, sha: str, branch: str) -> None:
         self._repository_path(repository)
-        if not re.fullmatch(r"ci-agent/fix-\d+-\d+", branch) or not re.fullmatch(r"[a-f0-9]{40}", sha):
+        if not valid_fix_branch(branch) or not re.fullmatch(r"[a-f0-9]{40}", sha):
             raise GitHubError("Некорректная ветка или SHA исправления")
         ref = f"refs/heads/{branch}"
         # Пустое ожидаемое значение запрещает обновлять уже существующую ветку.
